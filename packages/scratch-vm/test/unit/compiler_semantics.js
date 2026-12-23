@@ -407,8 +407,12 @@ test('forever yields once per step like interpreter', t => {
     build(compiled);
     compiled.target.blocks.resetCache();
     const compileResult = compile(compiled.target.blocks, compiled.flagId);
+    compiled.target.blocks._cache.compiled[compiled.flagId] = compileResult;
     compiled.runtime.greenFlag();
     for (let i = 0; i < 12; i++) compiled.runtime._step();
+    // eslint-disable-next-line no-console
+    console.log('forever-n interp=' + interp.target.variables.n.value +
+        ' compiled=' + compiled.target.variables.n.value);
 
     t.equal(compileResult.success, true);
     t.match(compileResult.source, /oncePerStep/);
