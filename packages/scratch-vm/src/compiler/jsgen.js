@@ -422,7 +422,38 @@ class JSGenerator {
         }
     }
 
+    foldNumber (node) {
+        if (!node) return null;
+        if (node.kind === 'const') {
+            const n = Number(node.value);
+            return Number.isFinite(n) ? n : null;
+        }
+        if (node.kind === 'unary' && node.op === 'round') {
+            const v = this.foldNumber(node.value);
+            return v === null ? null : Math.round(v);
+        }
+        if (node.kind !== 'binary') return null;
+        const left = this.foldNumber(node.left);
+        const right = this.foldNumber(node.right);
+        if (left === null || right === null) return null;
+        switch (node.op) {
+        case '+': return left + right;
+        case '-': return left - right;
+        case '*': return left * right;
+        case '/': return right === 0 ? Infinity : left / right;
+        case 'mod': {
+            const modulus = right;
+            let result = left % modulus;
+            if (result / modulus < 0) result += modulus;
+            return result;
+        }
+        default: return null;
+        }
+    }
+
     asNumber (node) {
+        const folded = this.foldNumber(node);
+        if (folded !== null) return String(folded);
         if (node && node.kind === 'const' && typeof node.value === 'number') {
             return String(node.value);
         }

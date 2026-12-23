@@ -311,6 +311,13 @@ class Runtime extends EventEmitter {
         this.compilerEnabled = true;
 
         /**
+         * Monotonic id of the current Runtime._step. Compiled yielding
+         * scripts use it to run at most one generator turn per tick.
+         * @type {number}
+         */
+        this._stepId = 0;
+
+        /**
          * How many times the per-block interpreter dispatch ran.
          * Used by compiler tests to prove the hot path skipped execute.js.
          * @type {number}
@@ -2168,6 +2175,7 @@ class Runtime extends EventEmitter {
      * inactive threads after each iteration.
      */
     _step () {
+        this._stepId++;
         if (this.profiler !== null) {
             if (stepProfilerId === -1) {
                 stepProfilerId = this.profiler.idByName('Runtime._step');

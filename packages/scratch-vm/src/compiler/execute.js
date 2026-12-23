@@ -8,26 +8,31 @@ const Thread = require('../engine/thread');
 const executeCompiled = (sequencer, thread) => {
     const helpers = sequencer.runtime.getCompilerHelpers();
     thread.usedCompiler = true;
+    const stepId = sequencer.runtime._stepId;
+    if (thread._compiledYieldStep === stepId) {
+        thread.status = Thread.STATUS_YIELD_TICK;
+        return;
+    }
     const fn = thread.compiled.fn;
-    const isGeneratorFn = typeof fn === 'function' &&
-        fn.constructor &&
-        fn.constructor.name === 'GeneratorFunction';
-    if (!isGeneratorFn) {
-        fn(thread, thread.target, helpers);
-        thread.status = Thread.STATUS_DONE;
-        thread.stack.length = 0;
+    const out = thread.compiledGenerator || fn(thread, thread.target, helpers);
+    if (out && typeof out.next === 'function') {
+        thread.compiledGenerator = out;
+        const result = out.next();
+        if (result.done) {
+            thread.status = Thread.STATUS_DONE;
+            thread.stack.length = 0;
+            return;
+        }
+        thread._compiledYieldStep = stepId;
+        thread.status = Thread.STATUS_YIELD_TICK;
         return;
     }
-    if (!thread.compiledGenerator) {
-        thread.compiledGenerator = fn(thread, thread.target, helpers);
-    }
-    const result = thread.compiledGenerator.next();
-    if (result.done) {
-        thread.status = Thread.STATUS_DONE;
-        thread.stack.length = 0;
+    if (thread.status === Thread.STATUS_YIELD_TICK) {
+        thread._compiledYieldStep = stepId;
         return;
     }
-    thread.status = Thread.STATUS_YIELD_TICK;
+    thread.status = Thread.STATUS_DONE;
+    thread.stack.length = 0;
 };
 
 module.exports = executeCompiled;
