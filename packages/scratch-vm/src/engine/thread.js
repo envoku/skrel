@@ -187,6 +187,24 @@ class Thread {
         this.warpTimer = null;
 
         this.justReported = null;
+
+        /**
+         * Compiled script, if the compiler succeeded for this thread.
+         * @type {?object}
+         */
+        this.compiled = null;
+
+        /**
+         * Generator instance for the compiled script.
+         * @type {?Generator}
+         */
+        this.compiledGenerator = null;
+
+        /**
+         * True if this thread ran compiled JavaScript.
+         * @type {boolean}
+         */
+        this.usedCompiler = false;
     }
 
     /**

@@ -7,6 +7,7 @@ const {Map} = require('immutable');
 const BlocksExecuteCache = require('./blocks-execute-cache');
 const BlocksRuntimeCache = require('./blocks-runtime-cache');
 const log = require('../util/log');
+const compileScript = require('../compiler/compile');
 const Variable = require('./variable');
 const getMonitorIdForBlockWithArgs = require('../util/get-monitor-id');
 
@@ -81,7 +82,8 @@ class Blocks {
              * A cache of hat opcodes to collection of theads to execute.
              * @type {object.<string, object>}
              */
-            scripts: {}
+            scripts: {},
+            compiled: {}
         };
 
         /**
@@ -571,6 +573,24 @@ class Blocks {
         this._cache._executeCached = {};
         this._cache._monitored = null;
         this._cache.scripts = {};
+        this._cache.compiled = {};
+    }
+
+    /**
+     * Compile a top-level script to JavaScript. Caches successes and failures.
+     * @param {string} topId Top block id
+     * @returns {{success: boolean}} Compile result
+     */
+    getCompiledScript (topId) {
+        if (!this._cache.compiled) {
+            this._cache.compiled = {};
+        }
+        if (Object.prototype.hasOwnProperty.call(this._cache.compiled, topId)) {
+            return this._cache.compiled[topId];
+        }
+        const result = compileScript(this, topId);
+        this._cache.compiled[topId] = result;
+        return result;
     }
 
     /**

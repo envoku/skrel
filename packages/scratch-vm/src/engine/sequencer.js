@@ -1,6 +1,7 @@
 const Timer = require('../util/timer');
 const Thread = require('./thread');
 const execute = require('./execute.js');
+const executeCompiled = require('../compiler/execute');
 
 /**
  * Profiler frame name for stepping a single thread.
@@ -177,6 +178,10 @@ class Sequencer {
      * @param {!Thread} thread Thread object to step.
      */
     stepThread (thread) {
+        if (thread.compiled) {
+            executeCompiled(this, thread);
+            return;
+        }
         let currentBlockId = thread.peekStack();
         if (!currentBlockId) {
             // A "null block" - empty branch.

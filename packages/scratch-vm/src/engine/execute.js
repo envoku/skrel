@@ -399,6 +399,7 @@ const _prepareBlockProfiling = function (profiler, blockCached) {
  */
 const execute = function (sequencer, thread) {
     const runtime = sequencer.runtime;
+    runtime.interpreterExecuteCount++;
 
     // store sequencer and thread so block functions can access them through
     // convenience methods.

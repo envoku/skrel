@@ -9,6 +9,7 @@ const BlockType = require('../extension-support/block-type');
 const Profiler = require('./profiler');
 const Sequencer = require('./sequencer');
 const execute = require('./execute.js');
+const {createHelpers} = require('../compiler/runtime-helpers');
 const ScratchBlocksConstants = require('./scratch-blocks-constants');
 const TargetType = require('../extension-support/target-type');
 const Thread = require('./thread');
@@ -301,6 +302,20 @@ class Runtime extends EventEmitter {
          * @type {boolean}
          */
         this.turboMode = false;
+
+        /**
+         * When true, supported scripts run as compiled JavaScript.
+         * Unsupported scripts stay on the interpreter.
+         * @type {boolean}
+         */
+        this.compilerEnabled = true;
+
+        /**
+         * How many times the per-block interpreter dispatch ran.
+         * Used by compiler tests to prove the hot path skipped execute.js.
+         * @type {number}
+         */
+        this.interpreterExecuteCount = 0;
 
         /**
          * Whether the project is in "compatibility mode" (30 TPS).
@@ -1699,6 +1714,12 @@ class Runtime extends EventEmitter {
             target.blocks;
 
         thread.pushStack(id);
+        if (this.compilerEnabled && !thread.updateMonitor) {
+            const compiled = thread.blockContainer.getCompiledScript(id);
+            if (compiled && compiled.success) {
+                thread.compiled = compiled;
+            }
+        }
         this.threads.push(thread);
         return thread;
     }
@@ -1728,6 +1749,12 @@ class Runtime extends EventEmitter {
         newThread.updateMonitor = thread.updateMonitor;
         newThread.blockContainer = thread.blockContainer;
         newThread.pushStack(thread.topBlock);
+        if (this.compilerEnabled && !newThread.updateMonitor) {
+            const compiled = newThread.blockContainer.getCompiledScript(newThread.topBlock);
+            if (compiled && compiled.success) {
+                newThread.compiled = compiled;
+            }
+        }
         const i = this.threads.indexOf(thread);
         if (i > -1) {
             this.threads[i] = newThread;
@@ -1735,6 +1762,17 @@ class Runtime extends EventEmitter {
         }
         this.threads.push(thread);
         return thread;
+    }
+
+    /**
+     * Shared helpers object for compiled scripts.
+     * @returns {object} Compiler runtime helpers
+     */
+    getCompilerHelpers () {
+        if (!this._compilerHelpers) {
+            this._compilerHelpers = createHelpers(this);
+        }
+        return this._compilerHelpers;
     }
 
     /**
