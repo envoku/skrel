@@ -191,13 +191,9 @@ const createHelpers = runtime => ({
     now: () => runtime.currentMSecs,
     stepId: () => runtime._stepId,
     requestRedraw: () => runtime.requestRedraw(),
-    oncePerStep (thread) {
-        const sid = runtime._stepId;
-        const target = thread.target;
-        const key = thread.topBlock;
-        if (!target._ccTicks) target._ccTicks = Object.create(null);
-        if (target._ccTicks[key] === sid) return true;
-        target._ccTicks[key] = sid;
+    oncePerStep: () => {
+        if (runtime._compiledForeverRan) return true;
+        runtime._compiledForeverRan = true;
         return false;
     },
     updateCurrentMSecs: () => runtime.updateCurrentMSecs(),
