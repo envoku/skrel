@@ -1,0 +1,18 @@
+# skrel
+
+Block editor based on the [Scratch editor](https://github.com/scratchfoundation/scratch-editor). Not affiliated with the Scratch Foundation.
+
+Compatible with Scratch 3 project files (`.sb3`).
+
+```sh
+git clone --depth 1 --single-branch --branch develop https://github.com/envoku/skrel.git
+cd skrel
+npm install
+npm start
+```
+
+Packages live under `packages/` and publish as `@skrel/*` (`gui`, `vm`, `blocks`, `paint`, `render`, `storage`, `svg-renderer`).
+
+## License
+
+AGPL-3.0-only, same as upstream. The Scratch name, logo, and characters are trademarks of the Scratch Foundation and are not used here as product branding.
