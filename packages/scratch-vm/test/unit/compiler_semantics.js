@@ -411,6 +411,7 @@ test('forever yields once per step like interpreter', t => {
     for (let i = 0; i < 12; i++) compiled.runtime._step();
 
     t.equal(compileResult.success, true);
+    t.match(compileResult.source, /oncePerStep/);
     t.equal(compiled.runtime.interpreterExecuteCount, 0);
     t.equal(interp.target.variables.n.value, compiled.target.variables.n.value);
     t.ok(compiled.target.variables.n.value >= 10);

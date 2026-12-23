@@ -190,6 +190,16 @@ const createHelpers = runtime => ({
     stopOtherTargetThreads: (target, thread) => runtime.stopForTarget(target, thread),
     now: () => runtime.currentMSecs,
     stepId: () => runtime._stepId,
+    requestRedraw: () => runtime.requestRedraw(),
+    oncePerStep (thread) {
+        const sid = runtime._stepId;
+        const target = thread.target;
+        const key = thread.topBlock;
+        if (!target._ccTicks) target._ccTicks = Object.create(null);
+        if (target._ccTicks[key] === sid) return true;
+        target._ccTicks[key] = sid;
+        return false;
+    },
     updateCurrentMSecs: () => runtime.updateCurrentMSecs(),
     getCounter: () => runtime._primitives.control_get_counter(),
     incrCounter: () => runtime._primitives.control_incr_counter(),

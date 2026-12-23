@@ -227,20 +227,20 @@ class JSGenerator {
             // would otherwise spin thousands of times in one tick.
             if (this.async) {
                 this.emit('while (true) {', indent);
-                this.emit('if (thread._cs === rt.stepId()) { thread.status = 3; yield; continue; }', indent + 1);
-                this.emit('thread._cs = rt.stepId();', indent + 1);
+                this.emit('if (rt.oncePerStep(thread)) { thread.status = 3; rt.requestRedraw(); yield; continue; }', indent + 1);
                 this.source += this.statements(stmt.body, indent + 1, warp);
                 this.storeLocals(indent + 1);
                 this.emit('thread.status = 3;', indent + 1);
+                this.emit('rt.requestRedraw();', indent + 1);
                 this.emit('yield;', indent + 1);
                 this.loadLocals(indent + 1);
                 this.emit('}', indent);
             } else {
-                this.emit('if (thread._cs === rt.stepId()) { thread.status = 3; return; }', indent);
-                this.emit('thread._cs = rt.stepId();', indent);
+                this.emit('if (rt.oncePerStep(thread)) { thread.status = 3; rt.requestRedraw(); return; }', indent);
                 this.source += this.statements(stmt.body, indent, warp);
                 this.storeLocals(indent);
                 this.emit('thread.status = 3;', indent);
+                this.emit('rt.requestRedraw();', indent);
                 this.emit('return;', indent);
             }
             break;
