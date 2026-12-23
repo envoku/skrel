@@ -6,19 +6,14 @@ const Thread = require('../engine/thread');
  * @param {Thread} thread Thread with thread.compiled.fn
  */
 const executeCompiled = (sequencer, thread) => {
-    const runtime = sequencer.runtime;
-    const helpers = runtime.getCompilerHelpers();
+    const helpers = sequencer.runtime.getCompilerHelpers();
     thread.usedCompiler = true;
-    const stepId = runtime._stepId;
-    const isForever = thread.compiled && typeof thread.compiled.source === 'string' &&
-        thread.compiled.source.indexOf('oncePerStep') !== -1;
-    if (thread._compiledYieldStep === stepId || thread._cs === stepId ||
-        (isForever && runtime._compiledForeverRan)) {
+    const stepId = sequencer.runtime._stepId;
+    if (thread._compiledYieldStep === stepId) {
         thread.status = Thread.STATUS_YIELD_TICK;
         return;
     }
     thread._compiledYieldStep = stepId;
-    if (isForever) runtime._compiledForeverRan = true;
     const fn = thread.compiled.fn;
     const out = thread.compiledGenerator || fn(thread, thread.target, helpers);
     if (out && typeof out.next === 'function') {

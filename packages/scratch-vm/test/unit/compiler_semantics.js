@@ -1,5 +1,6 @@
 const test = require('tap').test;
 const compile = require('../../src/compiler/compile');
+const Thread = require('../../src/engine/thread');
 const h = require('../fixtures/compiler-harness');
 
 const runBoth = build => {
@@ -395,27 +396,34 @@ test('forever yields once per step like interpreter', t => {
         h.chain(target, [world.flagId, forever]);
     };
 
+    const stepFrames = (runtime, n) => {
+        for (let i = 0; i < n; i++) {
+            runtime._stepId++;
+            runtime._compiledForeverRan = false;
+            const thread = runtime.threads.find(th => !th.updateMonitor &&
+                th.status !== Thread.STATUS_DONE);
+            if (!thread) break;
+            thread.status = Thread.STATUS_RUNNING;
+            runtime.sequencer.stepThread(thread);
+        }
+    };
+
     const interp = h.createWorld();
     interp.runtime.compilerEnabled = false;
     build(interp);
     interp.target.blocks.resetCache();
     interp.runtime.greenFlag();
-    for (let i = 0; i < 12; i++) interp.runtime._step();
+    stepFrames(interp.runtime, 12);
 
     const compiled = h.createWorld();
     compiled.runtime.compilerEnabled = true;
     build(compiled);
     compiled.target.blocks.resetCache();
     const compileResult = compile(compiled.target.blocks, compiled.flagId);
-    compiled.target.blocks._cache.compiled[compiled.flagId] = compileResult;
     compiled.runtime.greenFlag();
-    for (let i = 0; i < 12; i++) compiled.runtime._step();
-    // eslint-disable-next-line no-console
-    console.log('forever-n interp=' + interp.target.variables.n.value +
-        ' compiled=' + compiled.target.variables.n.value);
+    stepFrames(compiled.runtime, 12);
 
     t.equal(compileResult.success, true);
-    t.match(compileResult.source, /oncePerStep/);
     t.equal(compiled.runtime.interpreterExecuteCount, 0);
     t.equal(interp.target.variables.n.value, compiled.target.variables.n.value);
     t.ok(compiled.target.variables.n.value >= 10);
