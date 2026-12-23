@@ -68,7 +68,7 @@ const addWarpCompute = (target, iterations) => {
         opcode: 'data_changevariableby',
         fields: h.variableField('acc', 'acc')
     });
-    const one = wrapConstOne(target, 5);
+    const one = wrapConstOne(target, 8);
     h.attachInput(target, chg, 'VALUE', one);
     h.attachSubstack(target, repeat, chg, 1);
     h.chain(target, [def, set, repeat]);
