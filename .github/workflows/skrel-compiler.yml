@@ -19,7 +19,7 @@ jobs:
           node-version-file: .nvmrc
       - uses: ./.github/actions/install-dependencies
       - name: Build packages the VM node entry requires
-        run: npm run build -w @skrel/storage -w @skrel/svg-renderer
+        run: npm run build -w @skrel/svg-renderer
       - name: Run compiler tests from source
         working-directory: packages/scratch-vm
         run: |
