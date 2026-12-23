@@ -378,34 +378,70 @@ test('unsupported opcode stays on interpreter', t => {
     t.end();
 });
 
-test('forever yields once per step like interpreter', t => {
+const FRAMES = 12;
+
+// Interpreter forever returns RUNNING and WORK_TIME re-enters stepThread.
+// Compiled yields YIELD_TICK once per generator turn. Expire the sequencer
+// timer after the first inner pass so both paths do one body per real _step.
+const onePassPerStep = runtime => {
+    const timer = runtime.sequencer.timer;
+    let checks = 0;
+    timer.start = function () {
+        checks = 0;
+        this.startTime = this.nowObj.now();
+    };
+    timer.timeElapsed = function () {
+        checks += 1;
+        return checks === 1 ? 0 : 1e9;
+    };
+};
+
+const stepRuntimeFrames = (runtime, n) => {
+    onePassPerStep(runtime);
+    for (let i = 0; i < n; i++) {
+        runtime._step();
+    }
+};
+
+const liveThreadCount = runtime => {
+    let count = 0;
+    const threads = runtime.threads;
+    for (let i = 0; i < threads.length; i++) {
+        if (!threads[i].updateMonitor && threads[i].status !== Thread.STATUS_DONE) {
+            count++;
+        }
+    }
+    return count;
+};
+
+const addForeverChange = (target, varId) => {
+    const forever = h.uid('forever');
+    h.addBlock(target, {id: forever, opcode: 'control_forever'});
+    const chg = h.uid('chg');
+    h.addBlock(target, {
+        id: chg,
+        opcode: 'data_changevariableby',
+        fields: h.variableField(varId, varId)
+    });
+    h.numberShadow(target, chg, 'VALUE', 1);
+    h.attachSubstack(target, forever, chg, 1);
+    return forever;
+};
+
+test('set then forever matches interpreter after real _step frames', t => {
     const build = world => {
         const target = world.target;
-        h.createScalar(target, 'n', 'n', 0);
+        h.createScalar(target, 'n', 'n', 99);
         world.flagId = addFlag(target);
-        const forever = h.uid('forever');
-        h.addBlock(target, {id: forever, opcode: 'control_forever'});
-        const chg = h.uid('chg');
+        const set = h.uid('set');
         h.addBlock(target, {
-            id: chg,
-            opcode: 'data_changevariableby',
+            id: set,
+            opcode: 'data_setvariableto',
             fields: h.variableField('n', 'n')
         });
-        h.numberShadow(target, chg, 'VALUE', 1);
-        h.attachSubstack(target, forever, chg, 1);
-        h.chain(target, [world.flagId, forever]);
-    };
-
-    const stepFrames = (runtime, n) => {
-        for (let i = 0; i < n; i++) {
-            runtime._stepId++;
-            runtime._compiledForeverRan = false;
-            const thread = runtime.threads.find(th => !th.updateMonitor &&
-                th.status !== Thread.STATUS_DONE);
-            if (!thread) break;
-            thread.status = Thread.STATUS_RUNNING;
-            runtime.sequencer.stepThread(thread);
-        }
+        h.numberShadow(target, set, 'VALUE', 0);
+        const forever = addForeverChange(target, 'n');
+        h.chain(target, [world.flagId, set, forever]);
     };
 
     const interp = h.createWorld();
@@ -413,7 +449,7 @@ test('forever yields once per step like interpreter', t => {
     build(interp);
     interp.target.blocks.resetCache();
     interp.runtime.greenFlag();
-    stepFrames(interp.runtime, 12);
+    stepRuntimeFrames(interp.runtime, FRAMES);
 
     const compiled = h.createWorld();
     compiled.runtime.compilerEnabled = true;
@@ -421,13 +457,63 @@ test('forever yields once per step like interpreter', t => {
     compiled.target.blocks.resetCache();
     const compileResult = compile(compiled.target.blocks, compiled.flagId);
     compiled.runtime.greenFlag();
-    stepFrames(compiled.runtime, 12);
+    stepRuntimeFrames(compiled.runtime, FRAMES);
 
+    const interpN = Number(interp.target.variables.n.value);
+    const compiledN = Number(compiled.target.variables.n.value);
     t.equal(compileResult.success, true);
+    t.match(compileResult.source, /function\*/);
+    t.match(compileResult.source, /while \(true\)/);
+    t.match(compileResult.source, /yield;/);
     t.equal(compiled.runtime.interpreterExecuteCount, 0);
-    t.equal(interp.target.variables.n.value, compiled.target.variables.n.value);
-    t.ok(compiled.target.variables.n.value >= 10);
-    t.ok(h.hasActiveThreads(interp.runtime));
-    t.ok(h.hasActiveThreads(compiled.runtime));
+    t.equal(interpN, FRAMES);
+    t.equal(compiledN, FRAMES);
+    t.equal(interpN, compiledN);
+    t.ok(interpN > 1);
+    t.equal(liveThreadCount(interp.runtime), 1);
+    t.equal(liveThreadCount(compiled.runtime), 1);
+    console.log(`forever-set interp=${interpN} compiled=${compiledN} frames=${FRAMES}`);
+    t.end();
+});
+
+test('two forever scripts match interpreter after real _step frames', t => {
+    const build = world => {
+        const target = world.target;
+        h.createScalar(target, 'n', 'n', 0);
+        world.flagId = addFlag(target);
+        world.flagId2 = addFlag(target);
+        const forever1 = addForeverChange(target, 'n');
+        const forever2 = addForeverChange(target, 'n');
+        h.chain(target, [world.flagId, forever1]);
+        h.chain(target, [world.flagId2, forever2]);
+    };
+
+    const interp = h.createWorld();
+    interp.runtime.compilerEnabled = false;
+    build(interp);
+    interp.target.blocks.resetCache();
+    interp.runtime.greenFlag();
+    stepRuntimeFrames(interp.runtime, FRAMES);
+
+    const compiled = h.createWorld();
+    compiled.runtime.compilerEnabled = true;
+    build(compiled);
+    compiled.target.blocks.resetCache();
+    const compileResult = compile(compiled.target.blocks, compiled.flagId);
+    const compileResult2 = compile(compiled.target.blocks, compiled.flagId2);
+    compiled.runtime.greenFlag();
+    stepRuntimeFrames(compiled.runtime, FRAMES);
+
+    const interpN = Number(interp.target.variables.n.value);
+    const compiledN = Number(compiled.target.variables.n.value);
+    t.equal(compileResult.success, true);
+    t.equal(compileResult2.success, true);
+    t.equal(compiled.runtime.interpreterExecuteCount, 0);
+    t.equal(interpN, FRAMES * 2);
+    t.equal(compiledN, FRAMES * 2);
+    t.equal(interpN, compiledN);
+    t.equal(liveThreadCount(interp.runtime), 2);
+    t.equal(liveThreadCount(compiled.runtime), 2);
+    console.log(`forever-two interp=${interpN} compiled=${compiledN} frames=${FRAMES}`);
     t.end();
 });

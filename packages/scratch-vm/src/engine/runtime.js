@@ -316,7 +316,6 @@ class Runtime extends EventEmitter {
          * @type {number}
          */
         this._stepId = 0;
-        this._compiledForeverRan = false;
 
         /**
          * How many times the per-block interpreter dispatch ran.
@@ -2177,7 +2176,6 @@ class Runtime extends EventEmitter {
      */
     _step () {
         this._stepId++;
-        this._compiledForeverRan = false;
         if (this.profiler !== null) {
             if (stepProfilerId === -1) {
                 stepProfilerId = this.profiler.idByName('Runtime._step');

@@ -189,13 +189,6 @@ const createHelpers = runtime => ({
     stopAll: () => runtime.stopAll(),
     stopOtherTargetThreads: (target, thread) => runtime.stopForTarget(target, thread),
     now: () => runtime.currentMSecs,
-    stepId: () => runtime._stepId,
-    requestRedraw: () => runtime.requestRedraw(),
-    oncePerStep: () => {
-        if (runtime._compiledForeverRan) return true;
-        runtime._compiledForeverRan = true;
-        return false;
-    },
     updateCurrentMSecs: () => runtime.updateCurrentMSecs(),
     getCounter: () => runtime._primitives.control_get_counter(),
     incrCounter: () => runtime._primitives.control_incr_counter(),

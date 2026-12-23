@@ -45,7 +45,8 @@ class JSGenerator {
                 case 'waitUntil':
                     return true;
                 case 'forever':
-                    break;
+                    if (visit(stmt.body, warp)) return true;
+                    return true;
                 case 'repeat':
                 case 'repeatUntil':
                 case 'while':
@@ -222,27 +223,13 @@ class JSGenerator {
             break;
         }
         case 'forever': {
-            // One body iteration per Runtime._step. The interpreter's loop
-            // returns with RUNNING, but compiled is fast enough that WORK_TIME
-            // would otherwise spin thousands of times in one tick.
-            if (this.async) {
-                this.emit('while (true) {', indent);
-                this.emit('if (rt.oncePerStep()) { thread.status = 3; rt.requestRedraw(); yield; continue; }', indent + 1);
-                this.source += this.statements(stmt.body, indent + 1, warp);
-                this.storeLocals(indent + 1);
-                this.emit('thread.status = 3;', indent + 1);
-                this.emit('rt.requestRedraw();', indent + 1);
-                this.emit('yield;', indent + 1);
-                this.loadLocals(indent + 1);
-                this.emit('}', indent);
-            } else {
-                this.emit('if (rt.oncePerStep()) { thread.status = 3; rt.requestRedraw(); return; }', indent);
-                this.source += this.statements(stmt.body, indent, warp);
-                this.storeLocals(indent);
-                this.emit('thread.status = 3;', indent);
-                this.emit('rt.requestRedraw();', indent);
-                this.emit('return;', indent);
-            }
+            this.emit('while (true) {', indent);
+            this.source += this.statements(stmt.body, indent + 1, warp);
+            this.storeLocals(indent + 1);
+            this.emit('thread.status = 3;', indent + 1);
+            this.emit('yield;', indent + 1);
+            this.loadLocals(indent + 1);
+            this.emit('}', indent);
             break;
         }
         case 'repeatUntil': {

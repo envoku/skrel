@@ -27,7 +27,7 @@ const executeCompiled = (sequencer, thread) => {
         thread.status = Thread.STATUS_YIELD_TICK;
         return;
     }
-    if (thread.status === Thread.STATUS_YIELD_TICK || thread._cs === stepId) {
+    if (thread.status === Thread.STATUS_YIELD_TICK) {
         thread.status = Thread.STATUS_YIELD_TICK;
         return;
     }
