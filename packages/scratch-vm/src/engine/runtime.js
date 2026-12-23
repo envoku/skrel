@@ -1963,6 +1963,10 @@ class Runtime extends EventEmitter {
         // For compatibility with Scratch 2, edge triggered hats need to be processed before
         // threads are stepped. See ScratchRuntime.as for original implementation
         newThreads.forEach(thread => {
+            // Compiled scripts already start at the first command after the hat.
+            if (thread.compiled) {
+                return;
+            }
             execute(this.sequencer, thread);
             thread.goToNextBlock();
         });

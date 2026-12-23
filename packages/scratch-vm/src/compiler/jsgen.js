@@ -213,6 +213,7 @@ class JSGenerator {
             this.source += this.statements(stmt.body, indent + 1, warp);
             if (!warp) {
                 this.storeLocals(indent + 1);
+                this.emit('thread.status = 3;', indent + 1);
                 this.emit('yield;', indent + 1);
                 this.loadLocals(indent + 1);
             }
@@ -220,9 +221,11 @@ class JSGenerator {
             break;
         }
         case 'forever': {
+            this.async = true;
             this.emit('while (true) {', indent);
             this.source += this.statements(stmt.body, indent + 1, warp);
             this.storeLocals(indent + 1);
+            this.emit('thread.status = 3;', indent + 1);
             this.emit('yield;', indent + 1);
             this.loadLocals(indent + 1);
             this.emit('}', indent);
@@ -234,6 +237,7 @@ class JSGenerator {
             this.source += this.statements(stmt.body, indent + 1, warp);
             if (!warp) {
                 this.storeLocals(indent + 1);
+                this.emit('thread.status = 3;', indent + 1);
                 this.emit('yield;', indent + 1);
                 this.loadLocals(indent + 1);
             }
@@ -246,6 +250,7 @@ class JSGenerator {
             this.source += this.statements(stmt.body, indent + 1, warp);
             if (!warp) {
                 this.storeLocals(indent + 1);
+                this.emit('thread.status = 3;', indent + 1);
                 this.emit('yield;', indent + 1);
                 this.loadLocals(indent + 1);
             }
@@ -305,6 +310,7 @@ class JSGenerator {
             this.source += this.statements(stmt.body, indent + 1, warp);
             if (!warp) {
                 this.storeLocals(indent + 1);
+                this.emit('thread.status = 3;', indent + 1);
                 this.emit('yield;', indent + 1);
                 this.loadLocals(indent + 1);
             }

@@ -297,7 +297,7 @@ test('boolean coercion and string join match interpreter', t => {
 test('clones without sensing match interpreter', t => {
     const {interp, compiled, compileResult} = runBoth(world => {
         const target = world.target;
-        h.createScalar(target, 'clones', 'clones', 0);
+        h.createScalar(world.stage, 'clones', 'clones', 0);
         world.flagId = addFlag(target);
         const create = h.uid('clone');
         h.addBlock(target, {id: create, opcode: 'control_create_clone_of'});
@@ -333,8 +333,8 @@ test('clones without sensing match interpreter', t => {
     });
 
     t.equal(compileResult.success, true);
-    t.equal(interp.target.variables.clones.value, 1);
-    t.equal(compiled.target.variables.clones.value, 1);
+    t.equal(interp.stage.variables.clones.value, 1);
+    t.equal(compiled.stage.variables.clones.value, 1);
     t.end();
 });
 
@@ -372,7 +372,7 @@ test('unsupported opcode stays on interpreter', t => {
     t.equal(result.opcode, 'sensing_mousedown');
     h.runFlag(world.runtime);
     t.ok(world.runtime.interpreterExecuteCount > 0);
-    t.equal(target.variables.acc.value, 9);
+    t.equal(Number(target.variables.acc.value), 9);
     t.ok(says.indexOf('interpreter-fallback') !== -1);
     t.end();
 });

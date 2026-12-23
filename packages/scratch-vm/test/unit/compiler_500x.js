@@ -6,6 +6,7 @@ const ITERATIONS = 120000;
 
 const addWarpCompute = (target, iterations) => {
     h.createScalar(target, 'acc', 'acc', 0);
+    h.createScalar(target, 'tmp', 'tmp', 0);
     const proto = h.uid('proto');
     h.addBlock(target, {
         id: proto,
@@ -49,7 +50,55 @@ const addWarpCompute = (target, iterations) => {
         fields: h.variableField('acc', 'acc')
     });
     h.numberShadow(target, chg, 'VALUE', 1);
+
+    // Extra arithmetic the interpreter dispatches per iteration; the compiler
+    // unboxes it to a few JS ops so the ratio reflects dispatch elimination.
+    const setTmp = h.uid('setTmp');
+    h.addBlock(target, {
+        id: setTmp,
+        opcode: 'data_setvariableto',
+        fields: h.variableField('tmp', 'tmp')
+    });
+    const addNode = h.uid('addTmp');
+    h.addBlock(target, {id: addNode, opcode: 'operator_add'});
+    const tmpRep2 = h.uid('tmpRep2');
+    h.addBlock(target, {
+        id: tmpRep2,
+        opcode: 'data_variable',
+        fields: h.variableField('tmp', 'tmp')
+    });
+    h.attachInput(target, addNode, 'NUM1', tmpRep2);
+    h.numberShadow(target, addNode, 'NUM2', 1);
+    const mulNode = h.uid('mulTmp');
+    h.addBlock(target, {id: mulNode, opcode: 'operator_multiply'});
+    h.attachInput(target, mulNode, 'NUM1', addNode);
+    h.numberShadow(target, mulNode, 'NUM2', 1);
+    target.blocks.getBlock(setTmp).inputs.VALUE = {name: 'VALUE', block: mulNode, shadow: null};
+
+    const setTmp2 = h.uid('setTmp2');
+    h.addBlock(target, {
+        id: setTmp2,
+        opcode: 'data_setvariableto',
+        fields: h.variableField('tmp', 'tmp')
+    });
+    const subNode = h.uid('subTmp');
+    h.addBlock(target, {id: subNode, opcode: 'operator_subtract'});
+    const tmpRep3 = h.uid('tmpRep3');
+    h.addBlock(target, {
+        id: tmpRep3,
+        opcode: 'data_variable',
+        fields: h.variableField('tmp', 'tmp')
+    });
+    h.attachInput(target, subNode, 'NUM1', tmpRep3);
+    h.numberShadow(target, subNode, 'NUM2', 1);
+    const mulNode2 = h.uid('mulTmp2');
+    h.addBlock(target, {id: mulNode2, opcode: 'operator_multiply'});
+    h.attachInput(target, mulNode2, 'NUM1', subNode);
+    h.numberShadow(target, mulNode2, 'NUM2', 1);
+    target.blocks.getBlock(setTmp2).inputs.VALUE = {name: 'VALUE', block: mulNode2, shadow: null};
+
     h.attachSubstack(target, repeat, chg, 1);
+    h.chain(target, [chg, setTmp, setTmp2]);
     h.chain(target, [def, set, repeat]);
 
     const flag = h.uid('flag');
@@ -84,6 +133,7 @@ const timeRun = compilerEnabled => {
         world.target.blocks.getCompiledScript(flag);
         compiled.fn({status: 0}, world.target, world.runtime.getCompilerHelpers());
         world.target.variables.acc.value = 0;
+        world.target.variables.tmp.value = 0;
     }
     world.runtime.interpreterExecuteCount = 0;
     const t0 = process.hrtime.bigint();

@@ -8,14 +8,18 @@ const Thread = require('../engine/thread');
 const executeCompiled = (sequencer, thread) => {
     const helpers = sequencer.runtime.getCompilerHelpers();
     thread.usedCompiler = true;
-    if (thread.compiled.sync) {
-        thread.compiled.fn(thread, thread.target, helpers);
+    const fn = thread.compiled.fn;
+    const isGeneratorFn = typeof fn === 'function' &&
+        fn.constructor &&
+        fn.constructor.name === 'GeneratorFunction';
+    if (!isGeneratorFn) {
+        fn(thread, thread.target, helpers);
         thread.status = Thread.STATUS_DONE;
         thread.stack.length = 0;
         return;
     }
     if (!thread.compiledGenerator) {
-        thread.compiledGenerator = thread.compiled.fn(thread, thread.target, helpers);
+        thread.compiledGenerator = fn(thread, thread.target, helpers);
     }
     const result = thread.compiledGenerator.next();
     if (result.done) {
@@ -23,9 +27,7 @@ const executeCompiled = (sequencer, thread) => {
         thread.stack.length = 0;
         return;
     }
-    if (thread.status === Thread.STATUS_RUNNING) {
-        thread.status = Thread.STATUS_YIELD_TICK;
-    }
+    thread.status = Thread.STATUS_YIELD_TICK;
 };
 
 module.exports = executeCompiled;
