@@ -412,7 +412,7 @@ test('forever yields once per step like interpreter', t => {
 
     t.equal(compileResult.success, true);
     t.equal(compiled.runtime.interpreterExecuteCount, 0);
-    t.ok(interp.target.variables.n.value >= 10);
+    t.equal(interp.target.variables.n.value, compiled.target.variables.n.value);
     t.ok(compiled.target.variables.n.value >= 10);
     t.ok(h.hasActiveThreads(interp.runtime));
     t.ok(h.hasActiveThreads(compiled.runtime));

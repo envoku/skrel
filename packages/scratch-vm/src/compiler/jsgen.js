@@ -222,8 +222,13 @@ class JSGenerator {
             break;
         }
         case 'forever': {
+            // One body iteration per Runtime._step. The interpreter's loop
+            // returns with RUNNING, but compiled is fast enough that WORK_TIME
+            // would otherwise spin thousands of times in one tick.
             if (this.async) {
                 this.emit('while (true) {', indent);
+                this.emit('if (thread._cs === rt.stepId()) { thread.status = 3; yield; continue; }', indent + 1);
+                this.emit('thread._cs = rt.stepId();', indent + 1);
                 this.source += this.statements(stmt.body, indent + 1, warp);
                 this.storeLocals(indent + 1);
                 this.emit('thread.status = 3;', indent + 1);
@@ -231,6 +236,8 @@ class JSGenerator {
                 this.loadLocals(indent + 1);
                 this.emit('}', indent);
             } else {
+                this.emit('if (thread._cs === rt.stepId()) { thread.status = 3; return; }', indent);
+                this.emit('thread._cs = rt.stepId();', indent);
                 this.source += this.statements(stmt.body, indent, warp);
                 this.storeLocals(indent);
                 this.emit('thread.status = 3;', indent);

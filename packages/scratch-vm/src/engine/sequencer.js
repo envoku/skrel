@@ -181,15 +181,15 @@ class Sequencer {
      */
     stepThread (thread) {
         if (thread.compiled) {
-            if (!this._compiledStepped) {
-                this._compiledStepped = new WeakSet();
-            }
-            if (this._compiledStepped.has(thread)) {
+            const stepId = this.runtime._stepId;
+            if (thread._compiledYieldStep === stepId || thread._cs === stepId) {
                 thread.status = Thread.STATUS_YIELD_TICK;
                 return;
             }
-            this._compiledStepped.add(thread);
             executeCompiled(this, thread);
+            if (thread.status !== Thread.STATUS_DONE) {
+                thread.status = Thread.STATUS_YIELD_TICK;
+            }
             return;
         }
         let currentBlockId = thread.peekStack();
