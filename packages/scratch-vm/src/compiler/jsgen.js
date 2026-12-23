@@ -41,10 +41,11 @@ class JSGenerator {
             for (let i = 0; i < stmts.length; i++) {
                 const stmt = stmts[i];
                 switch (stmt.kind) {
-                case 'forever':
                 case 'wait':
                 case 'waitUntil':
                     return true;
+                case 'forever':
+                    break;
                 case 'repeat':
                 case 'repeatUntil':
                 case 'while':
@@ -221,14 +222,20 @@ class JSGenerator {
             break;
         }
         case 'forever': {
-            this.async = true;
-            this.emit('while (true) {', indent);
-            this.source += this.statements(stmt.body, indent + 1, warp);
-            this.storeLocals(indent + 1);
-            this.emit('thread.status = 3;', indent + 1);
-            this.emit('yield;', indent + 1);
-            this.loadLocals(indent + 1);
-            this.emit('}', indent);
+            if (this.async) {
+                this.emit('while (true) {', indent);
+                this.source += this.statements(stmt.body, indent + 1, warp);
+                this.storeLocals(indent + 1);
+                this.emit('thread.status = 3;', indent + 1);
+                this.emit('yield;', indent + 1);
+                this.loadLocals(indent + 1);
+                this.emit('}', indent);
+            } else {
+                this.source += this.statements(stmt.body, indent, warp);
+                this.storeLocals(indent);
+                this.emit('thread.status = 3;', indent);
+                this.emit('return;', indent);
+            }
             break;
         }
         case 'repeatUntil': {
