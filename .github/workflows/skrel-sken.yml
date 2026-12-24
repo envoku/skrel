@@ -1,0 +1,26 @@
+name: skrel sken
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  sken:
+    name: sken store tick wasm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          cache: npm
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/install-dependencies
+      - name: Build packages the VM node entry requires
+        run: npm run build -w @skrel/svg-renderer
+      - name: Run sken tests from source
+        working-directory: packages/scratch-vm
+        run: |
+          npx tap ./test/unit/sken_store.js ./test/unit/sken_tick.js ./test/unit/sken_wasm.js

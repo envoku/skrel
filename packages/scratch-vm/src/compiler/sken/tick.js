@@ -1,5 +1,10 @@
 const {KERNEL_BUDGET_MS, TURBO_KERNEL_ITERS, STAGE_X, STAGE_Y} = require('./ir');
 const {FLAG_PAUSE_IO} = require('./soa');
+const wasmgen = require('./wasmgen');
+
+let backend = 'js-scan';
+
+const getSkenBackend = () => backend;
 
 const YIELD = 1;
 const CONT = 0;
@@ -280,6 +285,29 @@ const execOp = (ctx, op, mask) => {
     }
 };
 
+const ensureWasm = hat => {
+    if (hat._skenWasm === null) return null;
+    if (hat._skenWasm) return hat._skenWasm;
+    if (!wasmgen.simdSupported() || !wasmgen.canEmit(hat.ops)) {
+        hat._skenWasm = null;
+        return null;
+    }
+    try {
+        hat._skenWasm = wasmgen.createKernel(hat.ops);
+    } catch (e) {
+        hat._skenWasm = null;
+        return null;
+    }
+    return hat._skenWasm;
+};
+
+const tickWasm = (kernel, store, hat, live, dtSec) => {
+    kernel.sync(store, hat, live);
+    kernel.tick(hat.id | 0, live, dtSec);
+    kernel.syncOut(store, hat, live);
+    backend = 'wasm';
+};
+
 /**
  * Scan KernelOp[] for one hat. n is liveCount. dtSec is seconds.
  * @param {object} store SkenStore
@@ -301,6 +329,12 @@ const tick = (store, hat, n, dtSec, runtime) => {
         any |= on;
     }
     if (!any) return;
+
+    const wasm = ensureWasm(hat);
+    if (wasm) {
+        tickWasm(wasm, store, hat, live, dtSec);
+        return;
+    }
 
     const ctx = {
         store,
@@ -336,5 +370,6 @@ const tick = (store, hat, n, dtSec, runtime) => {
 };
 
 module.exports = {
-    tick
+    tick,
+    getSkenBackend
 };

@@ -23,7 +23,7 @@ const fetchWithTimeout = require('../util/fetch-with-timeout');
 const {SkenStore} = require('../compiler/sken/soa');
 const {installFacade} = require('../compiler/sken/facade');
 const skenHats = require('../compiler/sken/hats');
-const {tick: skenTick} = require('../compiler/sken/tick');
+const {tick: skenTick, getSkenBackend} = require('../compiler/sken/tick');
 
 // Virtual I/O devices.
 const Clock = require('../io/clock');
@@ -2690,7 +2690,7 @@ class Runtime extends EventEmitter {
             kernelNs: 0,
             uploadNs: 0,
             pauseIo: 0,
-            backend: 'js-scan'
+            backend: getSkenBackend()
         };
     }
 

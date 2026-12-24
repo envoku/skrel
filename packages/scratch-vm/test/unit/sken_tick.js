@@ -105,9 +105,10 @@ test('wait 1 is 60 frames at 60Hz before change x', t => {
     t.end();
 });
 
-test('runtime.sken true; getSkenStats backend js-scan', t => {
+test('runtime.sken true; getSkenStats backend wasm or js-scan', t => {
     const world = h.createWorld();
     t.equal(world.runtime.sken, true);
-    t.equal(world.runtime.getSkenStats().backend, 'js-scan');
+    const b = world.runtime.getSkenStats().backend;
+    t.ok(b === 'wasm' || b === 'js-scan');
     t.end();
 });

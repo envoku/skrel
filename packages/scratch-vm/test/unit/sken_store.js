@@ -56,7 +56,8 @@ test('original is RenderedTarget; create clone appends a row', t => {
     t.equal(store.liveCount, 2);
     t.equal(world.runtime._cloneCounter, 1);
     t.equal(world.runtime.getSkenStats().liveCount, 2);
-    t.equal(world.runtime.getSkenStats().backend, 'js-scan');
+    const backend = world.runtime.getSkenStats().backend;
+    t.ok(backend === 'wasm' || backend === 'js-scan');
     t.ok(world.target instanceof RenderedTarget);
     t.end();
 });
