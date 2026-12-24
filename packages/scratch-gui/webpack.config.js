@@ -57,7 +57,7 @@ const baseConfig = new ScratchWebpackConfigBuilder(
     .addModuleRule({
         test: /\.[cm]?jsx?$/,
         include: [
-            /node_modules[\\/]@scratch[\\/]scratch-paint[\\/]src[\\/]/
+            /node_modules[\\/]@skrel[\\/]paint[\\/]src[\\/]/
         ],
         loader: 'babel-loader',
         options: {
