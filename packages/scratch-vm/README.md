@@ -1,26 +1,24 @@
-## scratch-vm
-#### Scratch VM is a library for representing, running, and maintaining the state of computer programs written using [Scratch Blocks](https://github.com/scratchfoundation/scratch-blocks).
+## @skrel/vm
 
-[![CI/CD](https://github.com/scratchfoundation/scratch-vm/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/scratchfoundation/scratch-vm/actions/workflows/ci-cd.yml)
+Library for representing, running, and maintaining programs written with the skrel block editor. Compatible with Scratch 3 (`.sb3`) projects. Not affiliated with the Scratch Foundation.
+
+Supported scripts compile to JavaScript at run time. See [docs/compiler.md](docs/compiler.md). The per-block interpreter remains for unsupported opcodes.
 
 ## Installation
 This requires you to have Git and Node.js installed.
 
-To install as a dependency for your own application:
+This package lives in the skrel monorepo as `@skrel/vm`.
+
 ```bash
-npm install scratch-vm
-```
-To set up a development environment to edit scratch-vm yourself:
-```bash
-git clone https://github.com/scratchfoundation/scratch-vm.git
-cd scratch-vm
+git clone --depth 1 https://github.com/envoku/skrel.git
+cd skrel
 npm install
 ```
 
 ## Development Server
 This requires Node.js to be installed.
 
-For convenience, we've included a development server with the VM. This is sometimes useful when running in an environment that's loading remote resources (e.g., SVGs from the Scratch server). If you would like to use your modified VM with the full Skrel, [follow the instructions to link the VM to the GUI](https://github.com/scratchfoundation/scratch-gui/wiki/Getting-Started).
+For convenience, we've included a development server with the VM. This is sometimes useful when running in an environment that's loading remote resources (e.g., SVGs from the Scratch server). The VM is already in this monorepo next to the GUI; from the repo root run `npm start`.
 
 ## Running the Development Server
 Open a Command Prompt or Terminal in the repository and run:

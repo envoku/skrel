@@ -27,20 +27,20 @@ A **fork** is your own copy of the project on GitHub. You can change it however 
 4. In that same terminal, download ("clone") your fork and step inside. To do this, replace `YOUR-USERNAME` with your GitHub username and paste this:
 
 ```sh
-git clone https://github.com/YOUR-USERNAME/scratch-editor.git
+git clone https://github.com/YOUR-USERNAME/skrel.git
 ```
 
-Run this command in your terminal to enter the scratch-editor folder.
+Run this command in your terminal to enter the skrel folder.
 
 ```sh
-cd scratch-editor
+cd skrel
 ```
 
 The repo holds several packages. You'll touch two: **scratch-vm** (the engine that runs blocks) and **scratch-gui** (the editor you see).
 
 ## Step 2: Install, build, and run the editor
 
-Run these from the scratch-editor folder. The first two take a while (10–20 minutes total), so start them and go grab a snack.
+Run these from the skrel folder. The first two take a while (10–20 minutes total), so start them and go grab a snack.
 
 ```sh
 npm ci          # download everything the project needs

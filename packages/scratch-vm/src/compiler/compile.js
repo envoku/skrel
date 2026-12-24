@@ -2,7 +2,9 @@ const irgen = require('./irgen');
 const {JSGenerator} = require('./jsgen');
 
 /**
- * Compile a script starting at `topId` into a JS generator factory.
+ * Compile a script starting at `topId` into JavaScript.
+ * Yielding scripts (including forever) become generators; warp-only
+ * scripts become plain functions.
  * @param {Blocks} blocks Block container
  * @param {string} topId Top block id (hat or first command)
  * @returns {{success: true, source: string, fn: Function, ir: object}|{success: false, reason: string, opcode: ?string}}

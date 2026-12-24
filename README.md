@@ -2,7 +2,7 @@
 
 Block editor based on the [Scratch editor](https://github.com/scratchfoundation/scratch-editor). Not affiliated with the Scratch Foundation.
 
-Compatible with Scratch 3 project files (`.sb3`).
+Compatible with Scratch 3 project files (`.sb3`). The VM compiles supported scripts to JavaScript; see [`packages/scratch-vm/docs/compiler.md`](packages/scratch-vm/docs/compiler.md).
 
 ```sh
 git clone --depth 1 --single-branch --branch develop https://github.com/envoku/skrel.git

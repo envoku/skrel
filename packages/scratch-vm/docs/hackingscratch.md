@@ -20,11 +20,11 @@ In your code editor’s terminal, navigate to the directory where you want your 
 - cd: move into a directory
 
 In that same terminal, download ("clone") your fork and step inside. To do this, replace YOUR-USERNAME with your GitHub username and paste this:
-git clone https://github.com/YOUR-USERNAME/scratch-editor.git
+git clone https://github.com/YOUR-USERNAME/skrel.git
 
 ## 2. Get it running
 
-You need [Node.js](https://nodejs.org/) installed. From the top folder (```/scratch-editor```) of this repo:
+You need [Node.js](https://nodejs.org/) installed. From the top folder (```/skrel```) of this repo:
 
 ```
 npm ci       # install everything (takes a few minutes the first time)

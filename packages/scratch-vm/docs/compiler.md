@@ -1,0 +1,32 @@
+# JS compiler
+
+Supported top-level scripts compile to JavaScript and run on that path. The per-block interpreter in `execute.js` stays as the fallback and the semantic oracle.
+
+`runtime.compilerEnabled` defaults to `true`. Set it `false` to force the interpreter.
+
+## Pipeline
+
+1. `opcodes.js` — hats, commands, and reporters the compiler accepts.
+2. `irgen.js` — walk the block graph into IR (stacks, branches, procedures, number-var marks).
+3. `jsgen.js` — emit a `function` or `function*`.
+4. `compile.js` — `new Function` of that source. Output is compiler-generated, not project text.
+5. `Blocks.getCompiledScript(topId)` caches success and failure. `_pushThread` attaches `thread.compiled` when the result succeeded.
+6. `compiler/execute.js` runs or resumes the compiled function. It never calls interpreter `execute.js`.
+7. `runtime-helpers.js` — Scratch number/string/boolean coercion, variables, lists, looks SAY.
+
+An opcode outside the supported set fails compile for that script. The thread stays on the interpreter.
+
+## Codegen rules
+
+- Hats are skipped; the function body starts at the first command after the hat.
+- Warp loops with a proven numeric bound become a real JS `for` / `while` with no `yield`, so V8 can JIT them.
+- `forever` always compiles as a generator: `while (true) { body; yield; }`. A prefix before `forever` runs only on the first `.next()`.
+- Non-warp `repeat` / `repeat until` / `while` yield once per iteration.
+- One generator turn per `Runtime._step`, latched on `thread._compiledYieldStep`. Two forever scripts in one step each get a turn.
+
+## Tests
+
+- `test/unit/compiler_semantics.js` — interpreter vs compiled on hats, stacks, if/repeat/forever/repeat-until, warp, coercion, variables, lists, procedures, clones without sensing. Forever cases drive real `runtime._step` and assert equal `n`.
+- `test/unit/compiler_500x.js` — one warp arithmetic/control workload; asserts compiled ops/s is at least 500× interpreter and that the compiled run did not enter `execute.js`.
+
+GitHub Actions workflow: `.github/workflows/skrel-compiler.yml`.
