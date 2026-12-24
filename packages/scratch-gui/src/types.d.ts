@@ -10,4 +10,3 @@ declare module '!raw-loader!.*' {
 
 declare module '@skrel/paint';
 declare module '@skrel/vm';
-declare module '@skrel/storage';
