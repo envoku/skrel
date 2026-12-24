@@ -104,6 +104,14 @@ class Sprite {
      * @returns {?object} Kernel IR for this sprite, or null
      */
     getSkenIR () {
+        if (!this.runtime || !this.runtime.sken) return null;
+        if (this._skenIR) return this._skenIR;
+        const {lowerSprite} = require('../compiler/sken/lower');
+        const ir = lowerSprite(this);
+        if (ir && ir.hats && ir.hats.length) {
+            this._skenIR = ir;
+            return ir;
+        }
         return null;
     }
 

@@ -24,6 +24,7 @@ class SkenStore {
         this.capacity = INITIAL_CAPACITY;
         this.liveCount = 0;
         this.varColumns = Object.create(null);
+        this.hatActive = [];
         this._alloc(this.capacity);
     }
 
@@ -42,8 +43,18 @@ class SkenStore {
         this.waitRemaining = new Float64Array(cap);
         this.alive = new Uint8Array(cap);
         this.flags = new Uint32Array(cap);
-        this.hatActive = new Uint8Array(cap);
         this.pcBounded = new Int32Array(cap);
+    }
+
+    /**
+     * hatActive[hatId][row] as Uint8 columns. Bits [H][N] without packing.
+     * @param {number} count Number of hats
+     */
+    ensureHats (count) {
+        if (!this.hatActive) this.hatActive = [];
+        while (this.hatActive.length < count) {
+            this.hatActive.push(new Uint8Array(this.capacity));
+        }
     }
 
     _grow () {
@@ -65,6 +76,12 @@ class SkenStore {
             varColumns: this.varColumns
         };
         this._alloc(next);
+        this.hatActive = [];
+        for (let h = 0; h < prev.hatActive.length; h++) {
+            const col = new Uint8Array(next);
+            col.set(prev.hatActive[h]);
+            this.hatActive.push(col);
+        }
         this.x.set(prev.x);
         this.y.set(prev.y);
         this.direction.set(prev.direction);
@@ -78,7 +95,6 @@ class SkenStore {
         this.waitRemaining.set(prev.waitRemaining);
         this.alive.set(prev.alive);
         this.flags.set(prev.flags);
-        this.hatActive.set(prev.hatActive);
         this.pcBounded.set(prev.pcBounded);
         this.varColumns = Object.create(null);
         for (const id in prev.varColumns) {
@@ -135,8 +151,10 @@ class SkenStore {
         this.waitRemaining[dst] = 0;
         this.alive[dst] = 1;
         this.flags[dst] = 0;
-        this.hatActive[dst] = 0;
         this.pcBounded[dst] = 0;
+        for (let h = 0; h < this.hatActive.length; h++) {
+            this.hatActive[h][dst] = 0;
+        }
         for (const id in this.varColumns) {
             this.varColumns[id][dst] = this.varColumns[id][src];
         }
@@ -162,8 +180,10 @@ class SkenStore {
         swap(this.waitRemaining);
         swap(this.alive);
         swap(this.flags);
-        swap(this.hatActive);
         swap(this.pcBounded);
+        for (let h = 0; h < this.hatActive.length; h++) {
+            swap(this.hatActive[h]);
+        }
         for (const id in this.varColumns) {
             swap(this.varColumns[id]);
         }
@@ -237,6 +257,12 @@ class SkenStore {
         }
         this.liveCount = 1;
         this.alive[0] = 1;
+        for (let h = 0; h < this.hatActive.length; h++) {
+            this.hatActive[h].fill(0);
+        }
+        this.pcBounded[0] = 0;
+        this.waitRemaining[0] = 0;
+        this.flags[0] = 0;
         if (target) this.seedFromTarget(target, 0);
     }
 }

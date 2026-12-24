@@ -22,6 +22,8 @@ const ScratchLinkWebSocket = require('../util/scratch-link-websocket');
 const fetchWithTimeout = require('../util/fetch-with-timeout');
 const {SkenStore} = require('../compiler/sken/soa');
 const {installFacade} = require('../compiler/sken/facade');
+const skenHats = require('../compiler/sken/hats');
+const {tick: skenTick} = require('../compiler/sken/tick');
 
 // Virtual I/O devices.
 const Clock = require('../io/clock');
@@ -1747,6 +1749,10 @@ class Runtime extends EventEmitter {
      * @returns {!Thread} The newly created thread.
      */
     _pushThread (id, target, opts) {
+        if (skenHats.shouldSkipThread(this, target, id, opts)) {
+            skenHats.tryKernelHat(this, target, id);
+            return null;
+        }
         const thread = new Thread(id);
         thread.target = target;
         thread.stackClick = Boolean(opts && opts.stackClick);
@@ -1999,14 +2005,18 @@ class Runtime extends EventEmitter {
                     }
                 }
             }
+            if (skenHats.tryKernelHat(this, target, topBlockId)) {
+                return;
+            }
             // Start the thread with this top block.
-            newThreads.push(this._pushThread(topBlockId, target));
+            const thread = this._pushThread(topBlockId, target);
+            if (thread) newThreads.push(thread);
         }, optTarget);
         // For compatibility with Scratch 2, edge triggered hats need to be processed before
         // threads are stepped. See ScratchRuntime.as for original implementation
         newThreads.forEach(thread => {
             // Compiled scripts already start at the first command after the hat.
-            if (thread.compiled) {
+            if (!thread || thread.compiled) {
                 return;
             }
             execute(this.sequencer, thread);
@@ -2233,6 +2243,11 @@ class Runtime extends EventEmitter {
         }
         this.redrawRequested = false;
         this._pushMonitors();
+        if (this.sken) {
+            this.drainSpawnQueue();
+            this._tickSken();
+            this._compactSkenStores();
+        }
         if (this.profiler !== null) {
             if (stepThreadsProfilerId === -1) {
                 stepThreadsProfilerId = this.profiler.idByName('Sequencer.stepThreads');
@@ -2683,8 +2698,9 @@ class Runtime extends EventEmitter {
      * Queue a clone-as-row on the destination sprite.
      * @param {Target} fromTarget Sprite or clone requesting the spawn
      * @param {string} option '_myself_' or a sprite name
+     * @param {number=} sourceRow Table row to copy; default fromTarget._skenRow
      */
-    enqueueSpawn (fromTarget, option) {
+    enqueueSpawn (fromTarget, option, sourceRow) {
         if (!this.sken || !fromTarget) return;
         const name = String(option);
         const cloneTarget = name === '_myself_' ?
@@ -2694,7 +2710,7 @@ class Runtime extends EventEmitter {
         if (!this.clonesAvailable()) return;
         this._spawnQueue.push({
             sprite: cloneTarget.sprite,
-            sourceRow: cloneTarget._skenRow || 0
+            sourceRow: typeof sourceRow === 'number' ? sourceRow : (cloneTarget._skenRow || 0)
         });
     }
 
@@ -2710,14 +2726,40 @@ class Runtime extends EventEmitter {
             if (this._cloneCounter >= limit) break;
             const store = this.getSken(jobs[i].sprite);
             if (!store) continue;
-            store.appendFrom(jobs[i].sourceRow);
+            const dst = store.appendFrom(jobs[i].sourceRow);
             this.changeCloneCounter(1);
+            skenHats.stampStartAsClone(this, jobs[i].sprite, dst);
         }
+    }
+
+    _tickSken () {
+        const stepMs = this.currentStepTime || Runtime.THREAD_STEP_INTERVAL;
+        const dtSec = stepMs / 1000;
+        this._skenStores.forEach(store => {
+            const sprite = store.sprite;
+            if (!sprite) return;
+            const ir = sprite.getSkenIR();
+            if (!ir) return;
+            const n = store.liveCount;
+            const hats = ir.hats;
+            for (let i = 0; i < hats.length; i++) {
+                if (hats[i].kernel) skenTick(store, hats[i], n, dtSec, this);
+            }
+        });
+    }
+
+    _compactSkenStores () {
+        this._skenStores.forEach(store => {
+            const dropped = store.compact();
+            this._cloneCounter -= dropped;
+        });
+        if (this._cloneCounter < 0) this._cloneCounter = 0;
     }
 
     _resetSkenStores () {
         this._spawnQueue = [];
         this._skenStores.forEach(store => {
+            if (store.sprite) store.sprite._skenIR = null;
             const original = store.sprite && store.sprite.clones[0];
             store.resetToOriginal(original);
         });
