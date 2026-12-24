@@ -1,6 +1,6 @@
 {
   "name": "@skrel/media-lib-scripts",
-  "version": "16.1.0",
+  "version": "0.1.0",
   "description": "Build scripts for Scratch media library assets",
   "main": "index.js",
   "bin": {

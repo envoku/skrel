@@ -1,6 +1,6 @@
 {
   "name": "@skrel/task-herder",
-  "version": "16.1.0",
+  "version": "0.1.0",
   "description": "An asynchronous task runner with configurable rate limiting / throttling and concurrency control.",
   "keywords": [
     "rate limit",

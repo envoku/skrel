@@ -1,6 +1,6 @@
 {
   "name": "@skrel/svg-renderer",
-  "version": "16.1.0",
+  "version": "0.1.0",
   "description": "SVG renderer for Skrel",
   "keywords": [],
   "homepage": "https://github.com/scratchfoundation/scratch-svg-renderer#readme",

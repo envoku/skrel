@@ -1,0 +1,57 @@
+name: npm publish
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build and publish @skrel
+    runs-on: ubuntu-latest
+    env:
+      NPM_TAG: latest
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          cache: npm
+          node-version-file: .nvmrc
+          registry-url: https://registry.npmjs.org
+      - uses: ./.github/actions/install-dependencies
+      - name: Build packages
+        run: npm run build
+      - name: Publish scratch-blocks
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/blocks
+      - name: Publish task-herder
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/task-herder
+      - name: Publish scratch-storage
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/storage
+      - name: Publish scratch-svg-renderer
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/svg-renderer
+      - name: Publish scratch-paint
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/paint
+      - name: Publish scratch-render
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/render
+      - name: Publish scratch-vm
+        run: npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/vm
+      - name: Publish scratch-gui
+        run: |
+          cp ./packages/scratch-gui/package.json ./packages/scratch-gui/package-copy.json
+          jq 'del(.exports["./standalone"])' ./packages/scratch-gui/package.json | npx sponge ./packages/scratch-gui/package.json
+          npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/gui
+          mv ./packages/scratch-gui/package-copy.json ./packages/scratch-gui/package.json
+      - name: Publish scratch-gui-standalone
+        run: |
+          bash ./scripts/prepare-standalone-gui.sh
+          npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/gui-standalone
+      - name: Publish scratch-media-lib-scripts
+        run: |
+          npm run build --workspace @skrel/media-lib-scripts
+          npm publish --access=public --tag="$NPM_TAG" --ignore-scripts --workspace=@skrel/media-lib-scripts
+      - name: Tag v0.1.0
+        run: |
+          git tag -f v0.1.0
+          git push origin v0.1.0

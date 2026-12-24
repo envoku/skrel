@@ -1,6 +1,6 @@
 {
   "name": "@skrel/vm",
-  "version": "16.1.0",
+  "version": "0.1.0",
   "description": "Virtual Machine for Scratch 3.0",
   "keywords": [],
   "homepage": "https://github.com/scratchfoundation/scratch-vm#readme",
@@ -57,9 +57,9 @@
     "allow-incomplete-coverage": true
   },
   "dependencies": {
-    "@skrel/render": "16.1.0",
-    "@skrel/storage": "16.1.0",
-    "@skrel/svg-renderer": "16.1.0",
+    "@skrel/render": "0.1.0",
+    "@skrel/storage": "0.1.0",
+    "@skrel/svg-renderer": "0.1.0",
     "@vernier/godirect": "1.8.3",
     "arraybuffer-loader": "1.0.8",
     "atob": "2.1.2",
@@ -82,7 +82,7 @@
   "devDependencies": {
     "@babel/core": "7.29.19",
     "@babel/preset-env": "7.29.17",
-    "@skrel/blocks": "16.1.0",
+    "@skrel/blocks": "0.1.0",
     "adm-zip": "0.4.11",
     "babel-loader": "9.2.1",
     "callsite": "1.0.0",

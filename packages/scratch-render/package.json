@@ -1,6 +1,6 @@
 {
   "name": "@skrel/render",
-  "version": "16.1.0",
+  "version": "0.1.0",
   "description": "WebGL Renderer for Scratch 3.0",
   "keywords": [],
   "homepage": "https://github.com/scratchfoundation/scratch-render#readme",
@@ -49,7 +49,7 @@
     "allow-incomplete-coverage": true
   },
   "dependencies": {
-    "@skrel/svg-renderer": "16.1.0",
+    "@skrel/svg-renderer": "0.1.0",
     "grapheme-breaker": "0.3.2",
     "hull.js": "0.2.10",
     "ify-loader": "1.1.0",
@@ -62,8 +62,8 @@
     "@babel/core": "7.29.19",
     "@babel/polyfill": "7.12.1",
     "@babel/preset-env": "7.29.17",
-    "@skrel/storage": "16.1.0",
-    "@skrel/vm": "16.1.0",
+    "@skrel/storage": "0.1.0",
+    "@skrel/vm": "0.1.0",
     "babel-loader": "9.2.1",
     "copy-webpack-plugin": "6.4.1",
     "docdash": "0.4.0",
