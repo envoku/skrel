@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: github-pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -24,8 +24,8 @@ jobs:
           cache: npm
           node-version-file: .nvmrc
       - uses: ./.github/actions/install-dependencies
-      - name: Build packages
-        run: npm run build
+      - name: Build GUI playground
+        run: npm run build:dev -w @skrel/gui
       - name: Publish GUI to GitHub Pages
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
         with:
