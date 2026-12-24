@@ -7,11 +7,11 @@ const Thread = require('../../src/engine/thread');
 let nextId = 0;
 const uid = prefix => `${prefix}_${nextId++}`;
 
-const createWorld = () => {
+const createWorld = (opts = {}) => {
     const runtime = new Runtime();
     runtime.currentStepTime = Runtime.THREAD_STEP_INTERVAL;
     runtime.compilerEnabled = true;
-    runtime.setSken(false);
+    if (opts.sken === false) runtime.setSken(false);
     runtime.interpreterExecuteCount = 0;
 
     const stageSprite = new Sprite(null, runtime);

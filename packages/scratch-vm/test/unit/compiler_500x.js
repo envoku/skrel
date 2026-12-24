@@ -97,7 +97,7 @@ const addWarpCompute = (target, iterations) => {
 };
 
 const timeRun = compilerEnabled => {
-    const world = h.createWorld();
+    const world = h.createWorld({sken: false});
     world.runtime.compilerEnabled = compilerEnabled;
     const flag = addWarpCompute(world.target, ITERATIONS);
     const compiled = compile(world.target.blocks, flag);

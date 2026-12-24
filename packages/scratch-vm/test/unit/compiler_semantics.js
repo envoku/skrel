@@ -4,14 +4,14 @@ const Thread = require('../../src/engine/thread');
 const h = require('../fixtures/compiler-harness');
 
 const runBoth = build => {
-    const interp = h.createWorld();
+    const interp = h.createWorld({sken: false});
     interp.runtime.compilerEnabled = false;
     const interpSays = h.collectSays(interp.runtime);
     build(interp);
     interp.target.blocks.resetCache();
     h.runFlag(interp.runtime);
 
-    const compiled = h.createWorld();
+    const compiled = h.createWorld({sken: false});
     compiled.runtime.compilerEnabled = true;
     const compiledSays = h.collectSays(compiled.runtime);
     build(compiled);
@@ -340,7 +340,7 @@ test('clones without sensing match interpreter', t => {
 });
 
 test('unsupported opcode stays on interpreter', t => {
-    const world = h.createWorld();
+    const world = h.createWorld({sken: false});
     world.runtime.compilerEnabled = true;
     const says = h.collectSays(world.runtime);
     const target = world.target;
@@ -444,14 +444,14 @@ test('set then forever matches interpreter after real _step frames', t => {
         h.chain(target, [world.flagId, set, forever]);
     };
 
-    const interp = h.createWorld();
+    const interp = h.createWorld({sken: false});
     interp.runtime.compilerEnabled = false;
     build(interp);
     interp.target.blocks.resetCache();
     interp.runtime.greenFlag();
     stepRuntimeFrames(interp.runtime, FRAMES);
 
-    const compiled = h.createWorld();
+    const compiled = h.createWorld({sken: false});
     compiled.runtime.compilerEnabled = true;
     build(compiled);
     compiled.target.blocks.resetCache();
@@ -488,14 +488,14 @@ test('two forever scripts match interpreter after real _step frames', t => {
         h.chain(target, [world.flagId2, forever2]);
     };
 
-    const interp = h.createWorld();
+    const interp = h.createWorld({sken: false});
     interp.runtime.compilerEnabled = false;
     build(interp);
     interp.target.blocks.resetCache();
     interp.runtime.greenFlag();
     stepRuntimeFrames(interp.runtime, FRAMES);
 
-    const compiled = h.createWorld();
+    const compiled = h.createWorld({sken: false});
     compiled.runtime.compilerEnabled = true;
     build(compiled);
     compiled.target.blocks.resetCache();
