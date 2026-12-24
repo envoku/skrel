@@ -296,6 +296,17 @@ class IRGenerator {
         return this.expr(input, TYPE_STRING);
     }
 
+    touchingOption (block) {
+        const input = this.inputBlock(block, 'TOUCHINGOBJECTMENU');
+        if (!input) return {kind: 'const', value: '_edge_', valueType: TYPE_STRING};
+        if (input.opcode === 'sensing_touchingobjectmenu' || input.opcode === 'text' ||
+            (input.fields && input.fields.TOUCHINGOBJECTMENU)) {
+            const value = fieldValue(input, 'TOUCHINGOBJECTMENU') || fieldValue(input, 'TEXT') || '_edge_';
+            return {kind: 'const', value, valueType: TYPE_STRING};
+        }
+        return this.expr(input, TYPE_STRING);
+    }
+
     call (block) {
         const mutation = block.mutation || {};
         const proccode = mutation.proccode;
@@ -528,6 +539,12 @@ class IRGenerator {
             return {kind: 'x', valueType: TYPE_NUMBER};
         case 'motion_yposition':
             return {kind: 'y', valueType: TYPE_NUMBER};
+        case 'sensing_touchingobject':
+            return {
+                kind: 'touching',
+                object: this.touchingOption(block),
+                valueType: TYPE_BOOLEAN
+            };
         default:
             return this.opaqueExpr(opcode, hint);
         }

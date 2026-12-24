@@ -66,7 +66,8 @@ const REPORTERS = {
     math_angle: true,
     text: true,
     motion_xposition: true,
-    motion_yposition: true
+    motion_yposition: true,
+    sensing_touchingobject: true
 };
 
 const isHat = opcode => Object.prototype.hasOwnProperty.call(HATS, opcode);

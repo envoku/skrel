@@ -1,5 +1,6 @@
 const {KERNEL_BUDGET_MS, TURBO_KERNEL_ITERS, STAGE_X, STAGE_Y} = require('./ir');
 const {FLAG_PAUSE_IO} = require('./soa');
+const collide = require('./collide');
 const wasmgen = require('./wasmgen');
 
 let backend = 'js-scan';
@@ -100,6 +101,16 @@ const evalExpr = (ctx, node, i) => {
     }
     case 'opaque':
         return 0;
+    case 'touching': {
+        let kind = '_edge_';
+        if (node.object) {
+            kind = node.object.kind === 'const' ?
+                String(node.object.value) :
+                String(evalExpr(ctx, node.object, i));
+        }
+        const other = collide.resolveStore(ctx.runtime, kind, store);
+        return collide.touching(store, i, kind, other, ctx.runtime);
+    }
     default:
         return 0;
     }

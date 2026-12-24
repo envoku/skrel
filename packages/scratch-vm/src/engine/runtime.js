@@ -24,6 +24,7 @@ const {SkenStore} = require('../compiler/sken/soa');
 const {installFacade} = require('../compiler/sken/facade');
 const skenHats = require('../compiler/sken/hats');
 const {tick: skenTick, getSkenBackend} = require('../compiler/sken/tick');
+const skenCollide = require('../compiler/sken/collide');
 
 // Virtual I/O devices.
 const Clock = require('../io/clock');
@@ -2267,6 +2268,7 @@ class Runtime extends EventEmitter {
         // Store threads that completed this iteration for testing and other
         // internal purposes.
         this._lastStepDoneThreads = doneThreads;
+        if (this.sken) this._uploadSkenDrawables();
         if (this.renderer) {
             // @todo: Only render when this.redrawRequested or clones rendered.
             if (this.profiler !== null) {
@@ -2722,6 +2724,7 @@ class Runtime extends EventEmitter {
         const jobs = this._spawnQueue;
         this._spawnQueue = [];
         const limit = this._cloneLimit();
+        const touched = new Set();
         for (let i = 0; i < jobs.length; i++) {
             if (this._cloneCounter >= limit) break;
             const store = this.getSken(jobs[i].sprite);
@@ -2729,10 +2732,75 @@ class Runtime extends EventEmitter {
             const dst = store.appendFrom(jobs[i].sourceRow);
             this.changeCloneCounter(1);
             skenHats.stampStartAsClone(this, jobs[i].sprite, dst);
+            touched.add(store);
+        }
+        touched.forEach(store => {
+            this._ensureSkenDrawables(store);
+        });
+    }
+
+    _ensureSkenDrawables (store) {
+        const renderer = this.renderer;
+        if (!store || !renderer || typeof renderer.createDrawable !== 'function') return;
+        const original = store.sprite && store.sprite.clones[0];
+        const group = store.layerGroup || StageLayering.SPRITE_LAYER;
+        store.layerGroup = group;
+        if (store.drawableId[0] < 0 && original && original.drawableID != null) {
+            store.drawableId[0] = original.drawableID | 0;
+        }
+        let origSkinId = null;
+        if (original && original.getCostumes) {
+            const costumes = original.getCostumes();
+            const c = costumes[store.costume[0]] || costumes[original.currentCostume];
+            if (c && c.skinId != null) origSkinId = c.skinId;
+        }
+        for (let i = 1; i < store.liveCount; i++) {
+            if (!store.alive[i] || store.drawableId[i] >= 0) continue;
+            const id = renderer.createDrawable(group);
+            if (id == null) {
+                store.drawableId[i] = -1;
+                continue;
+            }
+            store.drawableId[i] = id | 0;
+            if (origSkinId != null && typeof renderer.updateDrawableSkinId === 'function') {
+                renderer.updateDrawableSkinId(id, origSkinId);
+            }
         }
     }
 
+    _flushSkenDrawables (store) {
+        const dropped = store && store._droppedDrawableIds;
+        if (!dropped || !dropped.length) return;
+        store._droppedDrawableIds = [];
+        const renderer = this.renderer;
+        if (!renderer || typeof renderer.destroyDrawable !== 'function') return;
+        const group = store.layerGroup || StageLayering.SPRITE_LAYER;
+        for (let i = 0; i < dropped.length; i++) {
+            renderer.destroyDrawable(dropped[i], group);
+        }
+    }
+
+    _uploadSkenDrawables () {
+        const renderer = this.renderer;
+        if (!renderer) return;
+        this._skenStores.forEach(store => {
+            this._ensureSkenDrawables(store);
+            if (typeof renderer.updateDrawableBatch !== 'function') return;
+            const n = store.liveCount;
+            renderer.updateDrawableBatch(store.drawableId.subarray(0, n), {
+                x: store.x,
+                y: store.y,
+                direction: store.direction,
+                size: store.size,
+                visible: store.visible,
+                costume: store.costume,
+                rotationStyle: store.rotationStyle
+            });
+        });
+    }
+
     _tickSken () {
+        skenCollide.beginFrame();
         const stepMs = this.currentStepTime || Runtime.THREAD_STEP_INTERVAL;
         const dtSec = stepMs / 1000;
         this._skenStores.forEach(store => {
@@ -2752,6 +2820,7 @@ class Runtime extends EventEmitter {
         this._skenStores.forEach(store => {
             const dropped = store.compact();
             this._cloneCounter -= dropped;
+            this._flushSkenDrawables(store);
         });
         if (this._cloneCounter < 0) this._cloneCounter = 0;
     }
@@ -2762,6 +2831,7 @@ class Runtime extends EventEmitter {
             if (store.sprite) store.sprite._skenIR = null;
             const original = store.sprite && store.sprite.clones[0];
             store.resetToOriginal(original);
+            this._flushSkenDrawables(store);
         });
         this._cloneCounter = 0;
     }

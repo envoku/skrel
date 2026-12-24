@@ -25,6 +25,8 @@ class SkenStore {
         this.liveCount = 0;
         this.varColumns = Object.create(null);
         this.hatActive = [];
+        this._droppedDrawableIds = [];
+        this.layerGroup = null;
         this._alloc(this.capacity);
     }
 
@@ -44,6 +46,8 @@ class SkenStore {
         this.alive = new Uint8Array(cap);
         this.flags = new Uint32Array(cap);
         this.pcBounded = new Int32Array(cap);
+        this.drawableId = new Int32Array(cap);
+        this.drawableId.fill(-1);
     }
 
     /**
@@ -73,6 +77,7 @@ class SkenStore {
             flags: this.flags,
             hatActive: this.hatActive,
             pcBounded: this.pcBounded,
+            drawableId: this.drawableId,
             varColumns: this.varColumns
         };
         this._alloc(next);
@@ -96,6 +101,7 @@ class SkenStore {
         this.alive.set(prev.alive);
         this.flags.set(prev.flags);
         this.pcBounded.set(prev.pcBounded);
+        this.drawableId.set(prev.drawableId);
         this.varColumns = Object.create(null);
         for (const id in prev.varColumns) {
             const col = new Float64Array(next);
@@ -133,6 +139,9 @@ class SkenStore {
         this.alive[r] = 1;
         this.waitRemaining[r] = 0;
         this.flags[r] = 0;
+        if (r === 0 && target.drawableID != null) {
+            this.drawableId[0] = target.drawableID | 0;
+        }
         if (this.liveCount <= r) this.liveCount = r + 1;
         return r;
     }
@@ -152,6 +161,7 @@ class SkenStore {
         this.alive[dst] = 1;
         this.flags[dst] = 0;
         this.pcBounded[dst] = 0;
+        this.drawableId[dst] = -1;
         for (let h = 0; h < this.hatActive.length; h++) {
             this.hatActive[h][dst] = 0;
         }
@@ -181,6 +191,7 @@ class SkenStore {
         swap(this.alive);
         swap(this.flags);
         swap(this.pcBounded);
+        swap(this.drawableId);
         for (let h = 0; h < this.hatActive.length; h++) {
             swap(this.hatActive[h]);
         }
@@ -203,6 +214,13 @@ class SkenStore {
         return dst;
     }
 
+    _dropDrawable (row) {
+        if (row <= 0) return;
+        const id = this.drawableId[row];
+        if (id >= 0) this._droppedDrawableIds.push(id);
+        this.drawableId[row] = -1;
+    }
+
     /**
      * Swap-remove one live row. Row 0 (original) is never removed.
      * @param {number} row Index to drop
@@ -211,6 +229,7 @@ class SkenStore {
         if (row <= 0 || row >= this.liveCount) return;
         const last = this.liveCount - 1;
         if (row !== last) this._swapRows(row, last);
+        this._dropDrawable(last);
         this.alive[last] = 0;
         this.liveCount--;
     }
@@ -231,11 +250,13 @@ class SkenStore {
             }
             const last = this.liveCount - 1;
             if (i === last) {
+                this._dropDrawable(last);
                 this.alive[last] = 0;
                 this.liveCount--;
                 break;
             }
             this._swapRows(i, last);
+            this._dropDrawable(last);
             this.alive[last] = 0;
             this.liveCount--;
         }
@@ -253,6 +274,7 @@ class SkenStore {
     resetToOriginal (target) {
         const n = this.liveCount;
         for (let r = 1; r < n; r++) {
+            this._dropDrawable(r);
             this.alive[r] = 0;
         }
         this.liveCount = 1;

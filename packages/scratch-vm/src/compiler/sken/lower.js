@@ -35,7 +35,8 @@ const KERNEL_EXPR = {
     var: true,
     x: true,
     y: true,
-    param: true
+    param: true,
+    touching: true
 };
 
 const isSpriteLocalVar = (sprite, varId) => {
@@ -56,6 +57,9 @@ const isKernelExpr = node => {
     }
     if (node.from && !isKernelExpr(node.from)) return false;
     if (node.to && !isKernelExpr(node.to)) return false;
+    if (node.object && typeof node.object === 'object' && node.object.kind && !isKernelExpr(node.object)) {
+        return false;
+    }
     return true;
 };
 

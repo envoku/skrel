@@ -7,7 +7,7 @@ on:
 
 jobs:
   sken:
-    name: sken store tick wasm
+    name: sken store tick wasm collide
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,4 +23,4 @@ jobs:
       - name: Run sken tests from source
         working-directory: packages/scratch-vm
         run: |
-          npx tap ./test/unit/sken_store.js ./test/unit/sken_tick.js ./test/unit/sken_wasm.js
+          npx tap ./test/unit/sken_store.js ./test/unit/sken_tick.js ./test/unit/sken_wasm.js ./test/unit/sken_collide.js
