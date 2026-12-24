@@ -170,11 +170,16 @@ class RenderedTarget extends Target {
         if (this.renderer) {
             this.drawableID = this.renderer.createDrawable(layerGroup);
         }
-        // If we're a clone, start the hats.
+        // If we're a clone, start the hats. sken clones are rows: stamp, no Thread.
         if (!this.isOriginal) {
-            this.runtime.startHats(
-                'control_start_as_clone', null, this
-            );
+            if (this.runtime && this.runtime.sken) {
+                const hats = require('../compiler/sken/hats');
+                hats.stampStartAsClone(this.runtime, this.sprite, this._skenRow);
+            } else {
+                this.runtime.startHats(
+                    'control_start_as_clone', null, this
+                );
+            }
         }
     }
 
@@ -982,6 +987,10 @@ class RenderedTarget extends Target {
     makeClone () {
         if (!this.runtime.clonesAvailable() || this.isStage) {
             return null; // Hit max clone limit, or this is the stage.
+        }
+        if (this.runtime.sken) {
+            this.runtime.enqueueSpawn(this, '_myself_');
+            return null;
         }
         this.runtime.changeCloneCounter(1);
         const newClone = this.sprite.createClone();

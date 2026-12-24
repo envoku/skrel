@@ -24,8 +24,14 @@ const fieldId = (block, name) => {
 };
 
 class IRGenerator {
-    constructor (blocks) {
+    /**
+     * @param {Blocks} blocks Block container
+     * @param {object=} opcodeTable Default is jsgen opcodes (fail-close). sken passes sken/opcodes.js.
+     */
+    constructor (blocks, opcodeTable) {
         this.blocks = blocks;
+        this.opcodes = opcodeTable || opcodes;
+        this._opaqueUnknown = this.opcodes.opaqueUnknown === true;
         this.numberVars = Object.create(null);
         this.unknownVars = Object.create(null);
         this.procedures = Object.create(null);
@@ -33,6 +39,20 @@ class IRGenerator {
         this.failReason = null;
         this.failOpcode = null;
         this._procStack = [];
+    }
+
+    opaqueCommand (opcode) {
+        if (this._opaqueUnknown) return {kind: 'opaque', opcode};
+        this.fail(`unsupported command ${opcode}`, opcode);
+        return null;
+    }
+
+    opaqueExpr (opcode, hint) {
+        if (this._opaqueUnknown) {
+            return {kind: 'opaque', opcode, valueType: hint || TYPE_UNKNOWN};
+        }
+        this.fail(`unsupported reporter ${opcode}`, opcode);
+        return {kind: 'const', value: 0, valueType: TYPE_NUMBER};
     }
 
     fail (reason, opcode) {
@@ -88,11 +108,11 @@ class IRGenerator {
 
     statement (block) {
         const opcode = block.opcode;
-        if (opcodes.isHat(opcode)) {
+        if (this.opcodes.isHat(opcode)) {
             return null;
         }
-        if (!opcodes.isCommand(opcode)) {
-            this.fail(`unsupported command ${opcode}`, opcode);
+        if (!this.opcodes.isCommand(opcode)) {
+            return this.opaqueCommand(opcode);
         }
         switch (opcode) {
         case 'control_repeat':
@@ -246,8 +266,22 @@ class IRGenerator {
             };
         case 'procedures_call':
             return this.call(block);
+        case 'motion_changexby':
+            return {kind: 'changeX', value: this.expr(this.inputBlock(block, 'DX'), TYPE_NUMBER)};
+        case 'motion_changeyby':
+            return {kind: 'changeY', value: this.expr(this.inputBlock(block, 'DY'), TYPE_NUMBER)};
+        case 'motion_setx':
+            return {kind: 'setX', value: this.expr(this.inputBlock(block, 'X'), TYPE_NUMBER)};
+        case 'motion_sety':
+            return {kind: 'setY', value: this.expr(this.inputBlock(block, 'Y'), TYPE_NUMBER)};
+        case 'motion_gotoxy':
+            return {
+                kind: 'gotoXY',
+                x: this.expr(this.inputBlock(block, 'X'), TYPE_NUMBER),
+                y: this.expr(this.inputBlock(block, 'Y'), TYPE_NUMBER)
+            };
         default:
-            this.fail(`unsupported command ${opcode}`, opcode);
+            return this.opaqueCommand(opcode);
         }
         return null;
     }
@@ -257,6 +291,17 @@ class IRGenerator {
         if (!input) return {kind: 'const', value: '_myself_', valueType: TYPE_STRING};
         if (input.opcode === 'text' || input.fields.CLONE_OPTION) {
             const value = fieldValue(input, 'CLONE_OPTION') || fieldValue(input, 'TEXT') || '_myself_';
+            return {kind: 'const', value, valueType: TYPE_STRING};
+        }
+        return this.expr(input, TYPE_STRING);
+    }
+
+    touchingOption (block) {
+        const input = this.inputBlock(block, 'TOUCHINGOBJECTMENU');
+        if (!input) return {kind: 'const', value: '_edge_', valueType: TYPE_STRING};
+        if (input.opcode === 'sensing_touchingobjectmenu' || input.opcode === 'text' ||
+            (input.fields && input.fields.TOUCHINGOBJECTMENU)) {
+            const value = fieldValue(input, 'TOUCHINGOBJECTMENU') || fieldValue(input, 'TEXT') || '_edge_';
             return {kind: 'const', value, valueType: TYPE_STRING};
         }
         return this.expr(input, TYPE_STRING);
@@ -339,10 +384,9 @@ class IRGenerator {
             return {kind: 'const', value: '', valueType: TYPE_STRING};
         }
         const opcode = block.opcode;
-        if (!opcodes.isReporter(opcode) && opcode !== 'argument_reporter_string_number' &&
+        if (!this.opcodes.isReporter(opcode) && opcode !== 'argument_reporter_string_number' &&
             opcode !== 'argument_reporter_boolean') {
-            // Empty boolean hole is a missing block, already handled. Unknown reporter.
-            this.fail(`unsupported reporter ${opcode}`, opcode);
+            return this.opaqueExpr(opcode, hint);
         }
         switch (opcode) {
         case 'math_number':
@@ -491,8 +535,18 @@ class IRGenerator {
                 needle: this.expr(this.inputBlock(block, 'STRING2'), TYPE_STRING),
                 valueType: TYPE_BOOLEAN
             };
+        case 'motion_xposition':
+            return {kind: 'x', valueType: TYPE_NUMBER};
+        case 'motion_yposition':
+            return {kind: 'y', valueType: TYPE_NUMBER};
+        case 'sensing_touchingobject':
+            return {
+                kind: 'touching',
+                object: this.touchingOption(block),
+                valueType: TYPE_BOOLEAN
+            };
         default:
-            this.fail(`unsupported reporter ${opcode}`, opcode);
+            return this.opaqueExpr(opcode, hint);
         }
         return {kind: 'const', value: 0, valueType: TYPE_NUMBER};
     }
@@ -519,7 +573,7 @@ class IRGenerator {
         if (!top) this.fail('missing top block');
         let startId = topId;
         let hat = null;
-        if (opcodes.isHat(top.opcode)) {
+        if (this.opcodes.isHat(top.opcode)) {
             hat = top.opcode;
             if (top.opcode === 'procedures_definition') {
                 const prototype = this.inputBlock(top, 'custom_block');
@@ -527,8 +581,13 @@ class IRGenerator {
                 if (proccode) this.ensureProcedure(proccode);
             }
             startId = top.next;
-        } else if (!opcodes.isCommand(top.opcode) && !opcodes.isReporter(top.opcode)) {
-            this.fail(`unsupported top opcode ${top.opcode}`, top.opcode);
+        } else if (!this.opcodes.isCommand(top.opcode) && !this.opcodes.isReporter(top.opcode)) {
+            if (this._opaqueUnknown) {
+                hat = top.opcode;
+                startId = top.next;
+            } else {
+                this.fail(`unsupported top opcode ${top.opcode}`, top.opcode);
+            }
         }
         const body = this.stack(startId);
         return {
@@ -556,6 +615,7 @@ const generate = (blocks, topId) => {
 
 module.exports = {
     generate,
+    IRGenerator,
     CompileError,
     TYPE_NUMBER,
     TYPE_STRING,

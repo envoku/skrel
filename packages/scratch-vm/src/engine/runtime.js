@@ -20,6 +20,11 @@ const Variable = require('./variable');
 const xmlEscape = require('../util/xml-escape');
 const ScratchLinkWebSocket = require('../util/scratch-link-websocket');
 const fetchWithTimeout = require('../util/fetch-with-timeout');
+const {SkenStore} = require('../compiler/sken/soa');
+const {installFacade} = require('../compiler/sken/facade');
+const skenHats = require('../compiler/sken/hats');
+const {tick: skenTick, getSkenBackend} = require('../compiler/sken/tick');
+const skenCollide = require('../compiler/sken/collide');
 
 // Virtual I/O devices.
 const Clock = require('../io/clock');
@@ -309,6 +314,39 @@ class Runtime extends EventEmitter {
          * @type {boolean}
          */
         this.compilerEnabled = true;
+
+        /**
+         * Product VM: SoA columns + spawn-as-row. False only to A/B against jsgen.
+         * @type {boolean}
+         */
+        this.sken = true;
+
+        /**
+         * Overlay / debug dump. Copy has no punctuation.
+         * @type {boolean}
+         */
+        this.skenDebug = false;
+
+        /**
+         * Clone cap while sken is on. setSken(false) restores MAX_CLONES_LEGACY.
+         * @type {number}
+         */
+        this.MAX_CLONES = 32768;
+
+        /**
+         * Scratch 3 clone cap used when sken is off.
+         * @type {number}
+         */
+        this.MAX_CLONES_LEGACY = 300;
+
+        /**
+         * Test-only smaller world. Null means use this.MAX_CLONES.
+         * @type {?number}
+         */
+        this.cloneLimitOverride = null;
+
+        this._skenStores = new Map();
+        this._spawnQueue = [];
 
         /**
          * Monotonic id of the current Runtime._step. Compiled yielding
@@ -1712,6 +1750,10 @@ class Runtime extends EventEmitter {
      * @returns {!Thread} The newly created thread.
      */
     _pushThread (id, target, opts) {
+        if (skenHats.shouldSkipThread(this, target, id, opts)) {
+            skenHats.tryKernelHat(this, target, id);
+            return null;
+        }
         const thread = new Thread(id);
         thread.target = target;
         thread.stackClick = Boolean(opts && opts.stackClick);
@@ -1964,14 +2006,18 @@ class Runtime extends EventEmitter {
                     }
                 }
             }
+            if (skenHats.tryKernelHat(this, target, topBlockId)) {
+                return;
+            }
             // Start the thread with this top block.
-            newThreads.push(this._pushThread(topBlockId, target));
+            const thread = this._pushThread(topBlockId, target);
+            if (thread) newThreads.push(thread);
         }, optTarget);
         // For compatibility with Scratch 2, edge triggered hats need to be processed before
         // threads are stepped. See ScratchRuntime.as for original implementation
         newThreads.forEach(thread => {
             // Compiled scripts already start at the first command after the hat.
-            if (thread.compiled) {
+            if (!thread || thread.compiled) {
                 return;
             }
             execute(this.sequencer, thread);
@@ -2131,6 +2177,7 @@ class Runtime extends EventEmitter {
      */
     greenFlag () {
         this.stopAll();
+        if (this.sken) this._resetSkenStores();
         this.emit(Runtime.PROJECT_START);
         this.ioDevices.clock.resetProjectTimer();
         this.targets.forEach(target => target.clearEdgeActivatedValues());
@@ -2160,6 +2207,7 @@ class Runtime extends EventEmitter {
             }
         }
         this.targets = newTargets;
+        if (this.sken) this._resetSkenStores();
         // Dispose of the active thread.
         if (this.sequencer.activeThread !== null) {
             this._stopThread(this.sequencer.activeThread);
@@ -2196,6 +2244,11 @@ class Runtime extends EventEmitter {
         }
         this.redrawRequested = false;
         this._pushMonitors();
+        if (this.sken) {
+            this.drainSpawnQueue();
+            this._tickSken();
+            this._compactSkenStores();
+        }
         if (this.profiler !== null) {
             if (stepThreadsProfilerId === -1) {
                 stepThreadsProfilerId = this.profiler.idByName('Sequencer.stepThreads');
@@ -2215,6 +2268,7 @@ class Runtime extends EventEmitter {
         // Store threads that completed this iteration for testing and other
         // internal purposes.
         this._lastStepDoneThreads = doneThreads;
+        if (this.sken) this._uploadSkenDrawables();
         if (this.renderer) {
             // @todo: Only render when this.redrawRequested or clones rendered.
             if (this.profiler !== null) {
@@ -2564,10 +2618,222 @@ class Runtime extends EventEmitter {
 
     /**
      * Return whether there are clones available.
-     * @returns {boolean} True until the number of clones hits Runtime.MAX_CLONES.
+     * @returns {boolean} True until the number of clones hits this.MAX_CLONES.
      */
     clonesAvailable () {
-        return this._cloneCounter < Runtime.MAX_CLONES;
+        return this._cloneCounter + this._spawnQueue.length < this._cloneLimit();
+    }
+
+    /**
+     * Enable or disable sken. Off restores the legacy 300 clone cap.
+     * @param {boolean} on
+     */
+    setSken (on) {
+        this.sken = !!on;
+        this.MAX_CLONES = this.sken ? 32768 : this.MAX_CLONES_LEGACY;
+    }
+
+    _cloneLimit () {
+        if (typeof this.cloneLimitOverride === 'number') {
+            return this.cloneLimitOverride;
+        }
+        return this.MAX_CLONES;
+    }
+
+    _isStageSprite (sprite) {
+        const original = sprite.clones[0];
+        if (original && original.isStage) return true;
+        const targets = this.targets;
+        for (let i = 0; i < targets.length; i++) {
+            if (targets[i].sprite === sprite && targets[i].isStage) return true;
+        }
+        return false;
+    }
+
+    /**
+     * SoA table for a sprite. Stage has none. Original is row 0.
+     * @param {Sprite} sprite
+     * @returns {?SkenStore}
+     */
+    getSken (sprite) {
+        if (!this.sken || !sprite) return null;
+        if (this._isStageSprite(sprite)) return null;
+        const original = sprite.clones[0];
+        let store = this._skenStores.get(sprite);
+        if (!store) {
+            store = new SkenStore(sprite);
+            this._skenStores.set(sprite, store);
+            if (original) {
+                store.seedFromTarget(original, 0);
+                installFacade(original, store);
+            } else {
+                store.direction[0] = 90;
+                store.size[0] = 100;
+                store.visible[0] = 1;
+                store.alive[0] = 1;
+                store.liveCount = 1;
+            }
+        } else if (original && !original._skenFacade) {
+            installFacade(original, store);
+        }
+        return store;
+    }
+
+    /**
+     * @returns {{liveCount: number, kernelNs: number, uploadNs: number, pauseIo: number, backend: string}}
+     */
+    getSkenStats () {
+        let liveCount = 0;
+        this._skenStores.forEach(store => {
+            liveCount += store.liveCount;
+        });
+        return {
+            liveCount,
+            kernelNs: 0,
+            uploadNs: 0,
+            pauseIo: 0,
+            backend: getSkenBackend()
+        };
+    }
+
+    /**
+     * Queue a clone-as-row on the destination sprite.
+     * @param {Target} fromTarget Sprite or clone requesting the spawn
+     * @param {string} option '_myself_' or a sprite name
+     * @param {number=} sourceRow Table row to copy; default fromTarget._skenRow
+     */
+    enqueueSpawn (fromTarget, option, sourceRow) {
+        if (!this.sken || !fromTarget) return;
+        const name = String(option);
+        const cloneTarget = name === '_myself_' ?
+            fromTarget :
+            this.getSpriteTargetByName(name);
+        if (!cloneTarget || cloneTarget.isStage) return;
+        if (!this.clonesAvailable()) return;
+        this._spawnQueue.push({
+            sprite: cloneTarget.sprite,
+            sourceRow: typeof sourceRow === 'number' ? sourceRow : (cloneTarget._skenRow || 0)
+        });
+    }
+
+    /**
+     * Append queued spawn rows. Spawn enqueued this frame starts next kernel pass.
+     */
+    drainSpawnQueue () {
+        if (!this.sken) return;
+        const jobs = this._spawnQueue;
+        this._spawnQueue = [];
+        const limit = this._cloneLimit();
+        const touched = new Set();
+        for (let i = 0; i < jobs.length; i++) {
+            if (this._cloneCounter >= limit) break;
+            const store = this.getSken(jobs[i].sprite);
+            if (!store) continue;
+            const dst = store.appendFrom(jobs[i].sourceRow);
+            this.changeCloneCounter(1);
+            skenHats.stampStartAsClone(this, jobs[i].sprite, dst);
+            touched.add(store);
+        }
+        touched.forEach(store => {
+            this._ensureSkenDrawables(store);
+        });
+    }
+
+    _ensureSkenDrawables (store) {
+        const renderer = this.renderer;
+        if (!store || !renderer || typeof renderer.createDrawable !== 'function') return;
+        const original = store.sprite && store.sprite.clones[0];
+        const group = store.layerGroup || StageLayering.SPRITE_LAYER;
+        store.layerGroup = group;
+        if (store.drawableId[0] < 0 && original && original.drawableID != null) {
+            store.drawableId[0] = original.drawableID | 0;
+        }
+        let origSkinId = null;
+        if (original && original.getCostumes) {
+            const costumes = original.getCostumes();
+            const c = costumes[store.costume[0]] || costumes[original.currentCostume];
+            if (c && c.skinId != null) origSkinId = c.skinId;
+        }
+        for (let i = 1; i < store.liveCount; i++) {
+            if (!store.alive[i] || store.drawableId[i] >= 0) continue;
+            const id = renderer.createDrawable(group);
+            if (id == null) {
+                store.drawableId[i] = -1;
+                continue;
+            }
+            store.drawableId[i] = id | 0;
+            if (origSkinId != null && typeof renderer.updateDrawableSkinId === 'function') {
+                renderer.updateDrawableSkinId(id, origSkinId);
+            }
+        }
+    }
+
+    _flushSkenDrawables (store) {
+        const dropped = store && store._droppedDrawableIds;
+        if (!dropped || !dropped.length) return;
+        store._droppedDrawableIds = [];
+        const renderer = this.renderer;
+        if (!renderer || typeof renderer.destroyDrawable !== 'function') return;
+        const group = store.layerGroup || StageLayering.SPRITE_LAYER;
+        for (let i = 0; i < dropped.length; i++) {
+            renderer.destroyDrawable(dropped[i], group);
+        }
+    }
+
+    _uploadSkenDrawables () {
+        const renderer = this.renderer;
+        if (!renderer) return;
+        this._skenStores.forEach(store => {
+            this._ensureSkenDrawables(store);
+            if (typeof renderer.updateDrawableBatch !== 'function') return;
+            const n = store.liveCount;
+            renderer.updateDrawableBatch(store.drawableId.subarray(0, n), {
+                x: store.x,
+                y: store.y,
+                direction: store.direction,
+                size: store.size,
+                visible: store.visible,
+                costume: store.costume,
+                rotationStyle: store.rotationStyle
+            });
+        });
+    }
+
+    _tickSken () {
+        skenCollide.beginFrame();
+        const stepMs = this.currentStepTime || Runtime.THREAD_STEP_INTERVAL;
+        const dtSec = stepMs / 1000;
+        this._skenStores.forEach(store => {
+            const sprite = store.sprite;
+            if (!sprite) return;
+            const ir = sprite.getSkenIR();
+            if (!ir) return;
+            const n = store.liveCount;
+            const hats = ir.hats;
+            for (let i = 0; i < hats.length; i++) {
+                if (hats[i].kernel) skenTick(store, hats[i], n, dtSec, this);
+            }
+        });
+    }
+
+    _compactSkenStores () {
+        this._skenStores.forEach(store => {
+            const dropped = store.compact();
+            this._cloneCounter -= dropped;
+            this._flushSkenDrawables(store);
+        });
+        if (this._cloneCounter < 0) this._cloneCounter = 0;
+    }
+
+    _resetSkenStores () {
+        this._spawnQueue = [];
+        this._skenStores.forEach(store => {
+            if (store.sprite) store.sprite._skenIR = null;
+            const original = store.sprite && store.sprite.clones[0];
+            store.resetToOriginal(original);
+            this._flushSkenDrawables(store);
+        });
+        this._cloneCounter = 0;
     }
 
     /**

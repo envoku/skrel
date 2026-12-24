@@ -141,6 +141,10 @@ const say = (runtime, target, type, message) => {
 };
 
 const createClone = (runtime, utilTarget, option) => {
+    if (runtime.sken) {
+        runtime.enqueueSpawn(utilTarget, option);
+        return;
+    }
     const name = str(option);
     let cloneTarget = name === '_myself_' ? utilTarget : runtime.getSpriteTargetByName(name);
     if (!cloneTarget) return;

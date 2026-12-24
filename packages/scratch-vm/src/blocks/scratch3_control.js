@@ -153,6 +153,11 @@ class Scratch3ControlBlocks {
         // Cast argument to string
         args.CLONE_OPTION = Cast.toString(args.CLONE_OPTION);
 
+        if (this.runtime.sken) {
+            this.runtime.enqueueSpawn(util.target, args.CLONE_OPTION);
+            return;
+        }
+
         // Set clone target
         let cloneTarget;
         if (args.CLONE_OPTION === '_myself_') {

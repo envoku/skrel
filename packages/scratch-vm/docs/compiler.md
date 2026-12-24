@@ -1,13 +1,15 @@
 # JS compiler
 
-Supported top-level scripts compile to JavaScript and run on that path. The per-block interpreter in `execute.js` stays as the fallback and the semantic oracle.
+Leftover path for the stage and residue I/O. The product VM is [sken.md](sken.md): Scratch blocks as syntax, SoA + WASM SIMD as the tick.
 
-`runtime.compilerEnabled` defaults to `true`. Set it `false` to force the interpreter.
+Supported top-level scripts still compile to JavaScript. The per-block interpreter in `execute.js` stays as the fallback and the semantic oracle.
+
+`runtime.compilerEnabled` defaults to `true`. Set it `false` to force the interpreter. `runtime.sken` defaults to `true`; `setSken(false)` A/Bs this JS path against sken.
 
 ## Pipeline
 
 1. `opcodes.js` — hats, commands, and reporters the compiler accepts.
-2. `irgen.js` — walk the block graph into IR (stacks, branches, procedures, number-var marks).
+2. `irgen.js` — walk the block graph into IR (stacks, branches, procedures, number-var marks). Default table fail-closes. `IRGenerator(blocks, opcodeTable)` with `opaqueUnknown` is the sken entry.
 3. `jsgen.js` — emit a `function` or `function*`.
 4. `compile.js` — `new Function` of that source. Output is compiler-generated, not project text.
 5. `Blocks.getCompiledScript(topId)` caches success and failure. `_pushThread` attaches `thread.compiled` when the result succeeded.
@@ -27,6 +29,6 @@ An opcode outside the supported set fails compile for that script. The thread st
 ## Tests
 
 - `test/unit/compiler_semantics.js` — interpreter vs compiled on hats, stacks, if/repeat/forever/repeat-until, warp, coercion, variables, lists, procedures, clones without sensing. Forever cases drive real `runtime._step` and assert equal `n`.
-- `test/unit/compiler_500x.js` — one warp arithmetic/control workload; asserts compiled ops/s is at least 500× interpreter and that the compiled run did not enter `execute.js`.
+- `test/unit/compiler_500x.js` — one warp arithmetic/control workload; asserts compiled ops/s is at least 500× interpreter and that the compiled run did not enter `execute.js`. Not a sken gate.
 
-GitHub Actions workflow: `.github/workflows/skrel-compiler.yml`.
+GitHub Actions workflow: `.github/workflows/skrel-compiler.yml`. sken tests: `.github/workflows/skrel-sken.yml`.

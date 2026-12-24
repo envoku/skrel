@@ -19,6 +19,11 @@ const __candidatesBounds = new Rectangle();
 const __fenceBounds = new Rectangle();
 const __touchingColor = new Uint8ClampedArray(4);
 const __blendColor = new Uint8ClampedArray(4);
+const __batchPosition = [0, 0];
+const __batchScale = [100, 100];
+// Match sken soa rotationStyle: 0 all-around, 1 left-right, 2 none.
+const SKEN_ROTATION_LEFT_RIGHT = 1;
+const SKEN_ROTATION_NONE = 2;
 
 // More pixels than this and we give up to the GPU and take the cost of readPixels
 // Width * Height * Number of drawables at location
@@ -1558,6 +1563,55 @@ class RenderWebGL extends EventEmitter {
             this.updateDrawableSkinId(drawableID, properties.skinId);
         }
         drawable.updateProperties(properties);
+    }
+
+    /**
+     * Upload a sken SoA table onto existing Drawables. Kernel already clamps pose.
+     * @param {Int32Array|Array<number>} ids Drawable ids, parallel to soa rows. Skip id < 0.
+     * @param {object} soa {x, y, direction, size, visible, costume, rotationStyle}
+     */
+    updateDrawableBatch (ids, soa) {
+        if (!ids || !soa) return;
+        const n = ids.length;
+        const x = soa.x;
+        const y = soa.y;
+        const direction = soa.direction;
+        const size = soa.size;
+        const visible = soa.visible;
+        const costume = soa.costume;
+        const rotationStyle = soa.rotationStyle;
+        const origCostume = costume ? costume[0] | 0 : 0;
+        const origId = ids[0] | 0;
+        const origDrawable = origId >= 0 ? this._allDrawables[origId] : null;
+        const origSkin = origDrawable ? origDrawable.skin : null;
+        const position = __batchPosition;
+        const scale = __batchScale;
+        for (let i = 0; i < n; i++) {
+            const id = ids[i] | 0;
+            if (id < 0) continue;
+            const drawable = this._allDrawables[id];
+            if (!drawable) continue;
+            position[0] = x[i];
+            position[1] = y[i];
+            drawable.updatePosition(position);
+            let dir = direction[i];
+            const sz = size[i];
+            scale[0] = sz;
+            scale[1] = sz;
+            const rs = rotationStyle ? rotationStyle[i] : 0;
+            if (rs === SKEN_ROTATION_NONE) {
+                dir = 90;
+            } else if (rs === SKEN_ROTATION_LEFT_RIGHT) {
+                dir = 90;
+                if (direction[i] < 0) scale[0] = -sz;
+            }
+            drawable.updateDirection(dir);
+            drawable.updateScale(scale);
+            drawable.updateVisible(visible[i] !== 0);
+            if (origSkin && costume && (costume[i] | 0) === origCostume && drawable.skin !== origSkin) {
+                drawable.skin = origSkin;
+            }
+        }
     }
 
     /**

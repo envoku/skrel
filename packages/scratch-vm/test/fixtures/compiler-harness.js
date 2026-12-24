@@ -11,6 +11,7 @@ const createWorld = () => {
     const runtime = new Runtime();
     runtime.currentStepTime = Runtime.THREAD_STEP_INTERVAL;
     runtime.compilerEnabled = true;
+    runtime.setSken(false);
     runtime.interpreterExecuteCount = 0;
 
     const stageSprite = new Sprite(null, runtime);

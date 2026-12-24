@@ -2,7 +2,7 @@
 
 Library for representing, running, and maintaining programs written with the skrel block editor. Compatible with Scratch 3 (`.sb3`) projects. Not affiliated with the Scratch Foundation.
 
-Supported scripts compile to JavaScript at run time. See [docs/compiler.md](docs/compiler.md). The per-block interpreter remains for unsupported opcodes.
+The product VM is sken (SoA + WASM SIMD). See [docs/sken.md](docs/sken.md). The leftover JS compiler is in [docs/compiler.md](docs/compiler.md); the per-block interpreter remains for unsupported opcodes.
 
 ## Installation
 This requires you to have Git and Node.js installed.

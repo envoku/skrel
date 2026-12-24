@@ -1,0 +1,1448 @@
+/**
+ * Hand-written WASM bytes for a hat's KernelOp[]. f64x2 pairs, scalar tail.
+ * Loops, clone, random, mathop stay JS (canEmit returns false).
+ */
+const {STAGE_X, STAGE_Y} = require('./ir');
+const {FLAG_PAUSE_IO} = require('./soa');
+
+const PAGE = 65536;
+const DATA = 256;
+const H = {
+    PC: 0,
+    X: 4,
+    Y: 8,
+    WAIT: 12,
+    FLAGS: 16,
+    ALIVE: 20,
+    HAT: 24,
+    MASK: 28
+};
+
+const P_N = 1;
+const P_DT = 2;
+const L_I = 3;
+const L_STILL = 4;
+const L_OK0 = 5;
+const L_OK1 = 6;
+const L_ADDR = 7;
+const L_YIELDED = 8;
+const L_PC = 9;
+const L_TMP = 10;
+const L_F = 11;
+const L_F2 = 12;
+const L_V = 13;
+const L_M = 14;
+const L_A = 15;
+const L_B = 16;
+
+const WASM_STMT = {
+    foreverStart: true,
+    foreverEnd: true,
+    wait: true,
+    if: true,
+    seq: true,
+    changeX: true,
+    changeY: true,
+    setX: true,
+    setY: true,
+    gotoXY: true,
+    setVar: true,
+    changeVar: true
+};
+const WASM_EXPR = {
+    const: true,
+    x: true,
+    y: true,
+    var: true,
+    binary: true,
+    compare: true,
+    logic: true,
+    not: true
+};
+const BIN_OPS = {
+    '+': true,
+    '-': true,
+    '*': true,
+    '/': true,
+    mod: true
+};
+
+const uleb = (n, out) => {
+    n = n >>> 0;
+    while (n > 0x7f) {
+        out.push((n & 0x7f) | 0x80);
+        n >>>= 7;
+    }
+    out.push(n);
+};
+
+const sleb = (n, out) => {
+    n = n | 0;
+    for (;;) {
+        const b = n & 0x7f;
+        n >>= 7;
+        if ((n === 0 && (b & 0x40) === 0) || (n === -1 && (b & 0x40) !== 0)) {
+            out.push(b);
+            return;
+        }
+        out.push(b | 0x80);
+    }
+};
+
+class W {
+    constructor () {
+        this.buf = [];
+        this.depth = 0;
+    }
+
+    u8 (n) {
+        this.buf.push(n & 0xff);
+    }
+
+    raw (arr) {
+        for (let i = 0; i < arr.length; i++) this.buf.push(arr[i]);
+    }
+
+    leb (n) {
+        uleb(n, this.buf);
+    }
+
+    sleb (n) {
+        sleb(n, this.buf);
+    }
+
+    f64 (n) {
+        const u = new Uint8Array(8);
+        new DataView(u.buffer).setFloat64(0, n, true);
+        this.raw(u);
+    }
+
+    section (id, fill) {
+        const body = new W();
+        fill(body);
+        this.u8(id);
+        this.leb(body.buf.length);
+        this.raw(body.buf);
+    }
+
+    simd (op) {
+        this.u8(0xfd);
+        this.leb(op);
+    }
+
+    memarg (align, offset) {
+        this.leb(align);
+        this.leb(offset);
+    }
+
+    i32c (n) {
+        this.u8(0x41);
+        this.sleb(n);
+    }
+
+    i64c (n) {
+        this.u8(0x42);
+        sleb(n, this.buf);
+    }
+
+    f64c (n) {
+        this.u8(0x44);
+        this.f64(n);
+    }
+
+    get (i) {
+        this.u8(0x20);
+        this.leb(i);
+    }
+
+    set (i) {
+        this.u8(0x21);
+        this.leb(i);
+    }
+
+    tee (i) {
+        this.u8(0x22);
+        this.leb(i);
+    }
+
+    block () {
+        this.u8(0x02);
+        this.u8(0x40);
+        this.depth++;
+    }
+
+    loop () {
+        this.u8(0x03);
+        this.u8(0x40);
+        this.depth++;
+    }
+
+    if0 () {
+        this.u8(0x04);
+        this.u8(0x40);
+        this.depth++;
+    }
+
+    ify (vt) {
+        this.u8(0x04);
+        this.u8(vt);
+        this.depth++;
+    }
+
+    else0 () {
+        this.u8(0x05);
+    }
+
+    end () {
+        this.u8(0x0b);
+        this.depth--;
+    }
+
+    br (d) {
+        this.u8(0x0c);
+        this.leb(d);
+    }
+
+    brif (d) {
+        this.u8(0x0d);
+        this.leb(d);
+    }
+
+    ret () {
+        this.u8(0x0f);
+    }
+
+    i32load () {
+        this.u8(0x28);
+        this.memarg(2, 0);
+    }
+
+    i32load8u () {
+        this.u8(0x2d);
+        this.memarg(0, 0);
+    }
+
+    i32store () {
+        this.u8(0x36);
+        this.memarg(2, 0);
+    }
+
+    i32store8 () {
+        this.u8(0x3a);
+        this.memarg(0, 0);
+    }
+
+    f64load () {
+        this.u8(0x2b);
+        this.memarg(3, 0);
+    }
+
+    f64store () {
+        this.u8(0x39);
+        this.memarg(3, 0);
+    }
+
+    v128load () {
+        this.simd(0x00);
+        this.memarg(3, 0);
+    }
+
+    v128store () {
+        this.simd(0x0b);
+        this.memarg(3, 0);
+    }
+
+    i32add () {
+        this.u8(0x6a);
+    }
+
+    i32and () {
+        this.u8(0x71);
+    }
+
+    i32eqz () {
+        this.u8(0x45);
+    }
+
+    i32lts () {
+        this.u8(0x48);
+    }
+
+    i32ges () {
+        this.u8(0x4e);
+    }
+
+    i32shl () {
+        this.u8(0x74);
+    }
+
+    f64add () {
+        this.u8(0xa0);
+    }
+
+    f64sub () {
+        this.u8(0xa1);
+    }
+
+    f64mul () {
+        this.u8(0xa2);
+    }
+
+    f64div () {
+        this.u8(0xa3);
+    }
+
+    f64min () {
+        this.u8(0xa4);
+    }
+
+    f64max () {
+        this.u8(0xa5);
+    }
+
+    f64eq () {
+        this.u8(0x61);
+    }
+
+    f64ne () {
+        this.u8(0x62);
+    }
+
+    f64lt () {
+        this.u8(0x63);
+    }
+
+    f64gt () {
+        this.u8(0x64);
+    }
+
+    f64le () {
+        this.u8(0x65);
+    }
+
+    f64trunc () {
+        this.u8(0x9d);
+    }
+
+    bitselect () {
+        this.simd(0x52);
+    }
+
+    anyTrue () {
+        this.simd(0x53);
+    }
+
+    splatF64 () {
+        this.simd(0x14);
+    }
+
+    replaceI64 (lane) {
+        this.simd(0x1e);
+        this.u8(lane);
+    }
+
+    f64x2add () {
+        this.simd(0xf0);
+    }
+
+    f64x2sub () {
+        this.simd(0xf1);
+    }
+
+    f64x2mul () {
+        this.simd(0xf2);
+    }
+
+    f64x2div () {
+        this.simd(0xf3);
+    }
+
+    f64x2min () {
+        this.simd(0xf4);
+    }
+
+    f64x2max () {
+        this.simd(0xf5);
+    }
+
+    f64x2eq () {
+        this.simd(0x47);
+    }
+
+    f64x2ne () {
+        this.simd(0x48);
+    }
+
+    f64x2lt () {
+        this.simd(0x49);
+    }
+
+    f64x2gt () {
+        this.simd(0x4a);
+    }
+
+    f64x2le () {
+        this.simd(0x4b);
+    }
+
+    f64x2ge () {
+        this.simd(0x4c);
+    }
+
+    f64x2trunc () {
+        this.simd(0x7a);
+    }
+
+    vand () {
+        this.simd(0x4e);
+    }
+
+    vor () {
+        this.simd(0x50);
+    }
+
+    vnot () {
+        this.simd(0x4d);
+    }
+
+    brExit () {
+        this.br(this.depth - 1);
+    }
+
+    loadPtr (off) {
+        this.i32c(off);
+        this.i32load();
+    }
+
+    addrU8 (ptrOff, idxLocal) {
+        this.loadPtr(ptrOff);
+        this.get(idxLocal);
+        this.i32add();
+    }
+
+    addrF64 (ptrOff, idxLocal) {
+        this.loadPtr(ptrOff);
+        this.get(idxLocal);
+        this.i32c(3);
+        this.i32shl();
+        this.i32add();
+    }
+
+    addrI32 (ptrOff, idxLocal) {
+        this.loadPtr(ptrOff);
+        this.get(idxLocal);
+        this.i32c(2);
+        this.i32shl();
+        this.i32add();
+    }
+
+    loadU8 (ptrOff, idxLocal) {
+        this.addrU8(ptrOff, idxLocal);
+        this.i32load8u();
+    }
+
+    storeU8 (ptrOff, idxLocal) {
+        this.addrU8(ptrOff, idxLocal);
+        this.get(L_TMP);
+        this.i32store8();
+    }
+
+    emitOk (idxLocal, maskOff, checkFlags) {
+        this.loadU8(maskOff, idxLocal);
+        this.i32eqz();
+        this.i32eqz();
+        this.loadU8(H.ALIVE, idxLocal);
+        this.i32eqz();
+        this.i32eqz();
+        this.i32and();
+        if (checkFlags) {
+            this.addrI32(H.FLAGS, idxLocal);
+            this.i32load();
+            this.i32c(FLAG_PAUSE_IO);
+            this.i32and();
+            this.i32eqz();
+            this.i32and();
+        }
+    }
+
+    okPair (maskOff, checkFlags) {
+        this.emitOk(L_I, maskOff, checkFlags);
+        this.set(L_OK0);
+        this.get(L_I);
+        this.i32c(1);
+        this.i32add();
+        this.set(L_TMP);
+        this.emitOk(L_TMP, maskOff, checkFlags);
+        this.set(L_OK1);
+        this.f64c(0);
+        this.splatF64();
+        this.set(L_M);
+        this.get(L_OK0);
+        this.if0();
+        this.get(L_M);
+        this.i64c(-1);
+        this.replaceI64(0);
+        this.set(L_M);
+        this.end();
+        this.get(L_OK1);
+        this.if0();
+        this.get(L_M);
+        this.i64c(-1);
+        this.replaceI64(1);
+        this.set(L_M);
+        this.end();
+    }
+
+    forPairs (pairFn, tailFn) {
+        this.i32c(0);
+        this.set(L_I);
+        this.block();
+        this.loop();
+        this.get(L_I);
+        this.i32c(1);
+        this.i32add();
+        this.get(P_N);
+        this.i32ges();
+        this.brif(1);
+        pairFn();
+        this.get(L_I);
+        this.i32c(2);
+        this.i32add();
+        this.set(L_I);
+        this.br(0);
+        this.end();
+        this.end();
+        this.get(L_I);
+        this.get(P_N);
+        this.i32lts();
+        this.if0();
+        tailFn();
+        this.end();
+    }
+
+    nan0 () {
+        this.set(L_F);
+        this.get(L_F);
+        this.get(L_F);
+        this.f64eq();
+        this.ify(0x7c);
+        this.get(L_F);
+        this.else0();
+        this.f64c(0);
+        this.end();
+    }
+
+    nan0v () {
+        this.set(L_V);
+        this.get(L_V);
+        this.f64c(0);
+        this.splatF64();
+        this.get(L_V);
+        this.get(L_V);
+        this.f64x2eq();
+        this.bitselect();
+    }
+
+    clampX () {
+        this.f64c(STAGE_X);
+        this.f64min();
+        this.f64c(-STAGE_X);
+        this.f64max();
+    }
+
+    clampY () {
+        this.f64c(STAGE_Y);
+        this.f64min();
+        this.f64c(-STAGE_Y);
+        this.f64max();
+    }
+
+    clampXv () {
+        this.f64c(STAGE_X);
+        this.splatF64();
+        this.f64x2min();
+        this.f64c(-STAGE_X);
+        this.splatF64();
+        this.f64x2max();
+    }
+
+    clampYv () {
+        this.f64c(STAGE_Y);
+        this.splatF64();
+        this.f64x2min();
+        this.f64c(-STAGE_Y);
+        this.splatF64();
+        this.f64x2max();
+    }
+
+    truthyF () {
+        this.set(L_F);
+        this.get(L_F);
+        this.get(L_F);
+        this.f64eq();
+        this.get(L_F);
+        this.f64c(0);
+        this.f64ne();
+        this.i32and();
+    }
+
+    truthyV () {
+        this.set(L_V);
+        this.get(L_V);
+        this.get(L_V);
+        this.f64x2eq();
+        this.get(L_V);
+        this.f64c(0);
+        this.splatF64();
+        this.f64x2ne();
+        this.vand();
+    }
+
+    bitsTo01 () {
+        this.f64c(1);
+        this.splatF64();
+        this.f64c(0);
+        this.splatF64();
+        this.get(L_V);
+        this.bitselect();
+    }
+
+    maskedStoreF64 (ptrOff) {
+        this.set(L_F);
+        this.addrF64(ptrOff, L_I);
+        this.tee(L_ADDR);
+        this.get(L_F);
+        this.f64store();
+    }
+
+    maskedStoreF64x2 (ptrOff) {
+        this.set(L_V);
+        this.addrF64(ptrOff, L_I);
+        this.tee(L_ADDR);
+        this.get(L_V);
+        this.get(L_ADDR);
+        this.v128load();
+        this.get(L_M);
+        this.bitselect();
+        this.v128store();
+    }
+}
+
+const SIMD_PROBE = (() => {
+    const w = new W();
+    w.raw([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    w.section(1, b => {
+        b.leb(1);
+        b.u8(0x60);
+        b.leb(0);
+        b.leb(1);
+        b.u8(0x7b);
+    });
+    w.section(3, b => {
+        b.leb(1);
+        b.leb(0);
+    });
+    w.section(10, b => {
+        b.leb(1);
+        const body = new W();
+        body.leb(0);
+        body.f64c(0);
+        body.splatF64();
+        body.u8(0x0b);
+        b.leb(body.buf.length);
+        b.raw(body.buf);
+    });
+    return new Uint8Array(w.buf);
+})();
+
+let simdCache;
+
+const simdSupported = () => {
+    if (typeof simdCache === 'boolean') return simdCache;
+    simdCache = typeof WebAssembly === 'object' &&
+        typeof WebAssembly.validate === 'function' &&
+        WebAssembly.validate(SIMD_PROBE);
+    return simdCache;
+};
+
+const walkOps = (ops, fn) => {
+    if (!ops) return true;
+    for (let i = 0; i < ops.length; i++) {
+        if (!fn(ops[i])) return false;
+    }
+    return true;
+};
+
+const canEmitExpr = node => {
+    if (!node) return true;
+    if (!WASM_EXPR[node.kind]) return false;
+    if (node.kind === 'binary' && !BIN_OPS[node.op]) return false;
+    if (node.kind === 'var' && !node.varId) return false;
+    if (node.left && !canEmitExpr(node.left)) return false;
+    if (node.right && !canEmitExpr(node.right)) return false;
+    if (node.value && typeof node.value === 'object' && node.value.kind && !canEmitExpr(node.value)) {
+        return false;
+    }
+    return true;
+};
+
+const canEmitOp = op => {
+    if (!op || !WASM_STMT[op.kind]) return false;
+    if ((op.kind === 'setVar' || op.kind === 'changeVar') && (!op.local || !op.varId)) return false;
+    if (op.body && !canEmit(op.body)) return false;
+    if (op.then && !canEmit(op.then)) return false;
+    if (op.else && !canEmit(op.else)) return false;
+    if (op.value && typeof op.value === 'object' && op.value.kind && !canEmitExpr(op.value)) return false;
+    if (op.duration && !canEmitExpr(op.duration)) return false;
+    if (op.condition && !canEmitExpr(op.condition)) return false;
+    if (op.x && !canEmitExpr(op.x)) return false;
+    if (op.y && !canEmitExpr(op.y)) return false;
+    return true;
+};
+
+const canEmit = ops => walkOps(ops, canEmitOp);
+
+const collectVarIds = ops => {
+    const ids = [];
+    const seen = Object.create(null);
+    const add = id => {
+        if (!id || seen[id]) return;
+        seen[id] = 1;
+        ids.push(id);
+    };
+    const walkE = node => {
+        if (!node) return;
+        if (node.kind === 'var') add(node.varId);
+        if (node.left) walkE(node.left);
+        if (node.right) walkE(node.right);
+        if (node.value && typeof node.value === 'object' && node.value.kind) walkE(node.value);
+    };
+    const walk = list => {
+        if (!list) return;
+        for (let i = 0; i < list.length; i++) {
+            const op = list[i];
+            if (op.varId) add(op.varId);
+            walkE(op.value);
+            walkE(op.duration);
+            walkE(op.condition);
+            walkE(op.x);
+            walkE(op.y);
+            walk(op.body);
+            walk(op.then);
+            walk(op.else);
+        }
+    };
+    walk(ops);
+    return ids;
+};
+
+const countMasks = ops => {
+    let n = 1;
+    const walk = list => {
+        if (!list) return;
+        for (let i = 0; i < list.length; i++) {
+            const op = list[i];
+            if (op.kind === 'if') {
+                n += 2;
+                walk(op.then);
+                walk(op.else);
+            } else if (op.kind === 'seq') walk(op.body);
+        }
+    };
+    walk(ops);
+    return n;
+};
+
+const maskPtr = slot => H.MASK + (slot << 2);
+const varPtr = (nMasks, vi) => H.MASK + (nMasks << 2) + (vi << 2);
+
+const computeLayout = (cap, nVars, nMasks) => {
+    let o = DATA;
+    const x = o;
+    o += cap * 8;
+    const y = o;
+    o += cap * 8;
+    const wait = o;
+    o += cap * 8;
+    const vars = [];
+    for (let i = 0; i < nVars; i++) {
+        vars.push(o);
+        o += cap * 8;
+    }
+    o = (o + 3) & ~3;
+    const flags = o;
+    o += cap * 4;
+    const alive = o;
+    o += cap;
+    const hat = o;
+    o += cap;
+    const masks = [];
+    for (let i = 0; i < nMasks; i++) {
+        masks.push(o);
+        o += cap;
+    }
+    return {byteSize: o, x, y, wait, vars, flags, alive, hat, masks};
+};
+
+class Gen extends W {
+    constructor (ops, varIds, nMasks) {
+        super();
+        this.ops = ops;
+        this.varIds = varIds;
+        this.varIndex = Object.create(null);
+        for (let i = 0; i < varIds.length; i++) this.varIndex[varIds[i]] = i;
+        this.nMasks = nMasks;
+        this.nextMask = 1;
+        this.topPc = 0;
+    }
+
+    yieldPc () {
+        this.i32c(0);
+        this.get(L_PC);
+        this.i32store();
+        this.i32c(1);
+        this.set(L_YIELDED);
+        this.brExit();
+    }
+
+    copyHatToMask0 () {
+        this.i32c(0);
+        this.set(L_I);
+        this.block();
+        this.loop();
+        this.get(L_I);
+        this.get(P_N);
+        this.i32ges();
+        this.brif(1);
+        this.loadU8(H.HAT, L_I);
+        this.set(L_TMP);
+        this.storeU8(maskPtr(0), L_I);
+        this.get(L_I);
+        this.i32c(1);
+        this.i32add();
+        this.set(L_I);
+        this.br(0);
+        this.end();
+        this.end();
+    }
+
+    expr (node, simd) {
+        if (!node) {
+            if (simd) {
+                this.f64c(0);
+                this.splatF64();
+            } else this.f64c(0);
+            return;
+        }
+        switch (node.kind) {
+        case 'const': {
+            let v = node.value;
+            if (node.valueType === 'boolean') v = v ? 1 : 0;
+            else {
+                v = +v;
+                if (v !== v) v = 0;
+            }
+            this.f64c(v);
+            if (simd) this.splatF64();
+            return;
+        }
+        case 'x':
+            return simd ? this.loadColV(H.X) : this.loadCol(H.X);
+        case 'y':
+            return simd ? this.loadColV(H.Y) : this.loadCol(H.Y);
+        case 'var': {
+            const off = varPtr(this.nMasks, this.varIndex[node.varId] || 0);
+            return simd ? this.loadColV(off) : this.loadCol(off);
+        }
+        case 'binary':
+            return this.binary(node, simd);
+        case 'compare':
+            return this.compare(node, simd);
+        case 'logic':
+            return this.logic(node, simd);
+        case 'not':
+            if (simd) {
+                this.expr(node.value, true);
+                this.truthyV();
+                this.vnot();
+                this.set(L_V);
+                this.bitsTo01();
+            } else {
+                this.expr(node.value, false);
+                this.truthyF();
+                this.i32eqz();
+                this.ify(0x7c);
+                this.f64c(1);
+                this.else0();
+                this.f64c(0);
+                this.end();
+            }
+            return;
+        default:
+            if (simd) {
+                this.f64c(0);
+                this.splatF64();
+            } else this.f64c(0);
+        }
+    }
+
+    loadCol (ptrOff) {
+        this.addrF64(ptrOff, L_I);
+        this.f64load();
+        this.nan0();
+    }
+
+    loadColV (ptrOff) {
+        this.addrF64(ptrOff, L_I);
+        this.v128load();
+        this.nan0v();
+    }
+
+    binary (node, simd) {
+        this.expr(node.left, simd);
+        this.expr(node.right, simd);
+        if (node.op === 'mod') {
+            if (simd) {
+                this.set(L_B);
+                this.tee(L_A);
+                this.get(L_B);
+                this.f64x2div();
+                this.f64x2trunc();
+                this.get(L_B);
+                this.f64x2mul();
+                this.set(L_V);
+                this.get(L_A);
+                this.get(L_V);
+                this.f64x2sub();
+            } else {
+                this.set(L_F2);
+                this.tee(L_F);
+                this.get(L_F2);
+                this.f64div();
+                this.f64trunc();
+                this.get(L_F2);
+                this.f64mul();
+                this.set(L_F2);
+                this.get(L_F);
+                this.get(L_F2);
+                this.f64sub();
+            }
+            return;
+        }
+        if (simd) {
+            if (node.op === '+') this.f64x2add();
+            else if (node.op === '-') this.f64x2sub();
+            else if (node.op === '*') this.f64x2mul();
+            else this.f64x2div();
+        } else if (node.op === '+') this.f64add();
+        else if (node.op === '-') this.f64sub();
+        else if (node.op === '*') this.f64mul();
+        else this.f64div();
+    }
+
+    compare (node, simd) {
+        this.expr(node.left, simd);
+        this.expr(node.right, simd);
+        if (simd) {
+            if (node.op === '<') this.f64x2lt();
+            else if (node.op === '>') this.f64x2gt();
+            else this.f64x2eq();
+            this.set(L_V);
+            this.bitsTo01();
+        } else {
+            if (node.op === '<') this.f64lt();
+            else if (node.op === '>') this.f64gt();
+            else this.f64eq();
+            this.ify(0x7c);
+            this.f64c(1);
+            this.else0();
+            this.f64c(0);
+            this.end();
+        }
+    }
+
+    logic (node, simd) {
+        if (simd) {
+            this.expr(node.left, true);
+            this.truthyV();
+            this.set(L_A);
+            this.expr(node.right, true);
+            this.truthyV();
+            if (node.op === '&&') {
+                this.get(L_A);
+                this.vand();
+            } else {
+                this.get(L_A);
+                this.vor();
+            }
+            this.set(L_V);
+            this.bitsTo01();
+        } else {
+            this.expr(node.left, false);
+            this.truthyF();
+            this.set(L_TMP);
+            this.expr(node.right, false);
+            this.truthyF();
+            this.get(L_TMP);
+            if (node.op === '&&') this.i32and();
+            else this.u8(0x72);
+            this.ify(0x7c);
+            this.f64c(1);
+            this.else0();
+            this.f64c(0);
+            this.end();
+        }
+    }
+
+    storePc (pc) {
+        this.i32c(pc);
+        this.set(L_PC);
+        this.yieldPc();
+    }
+
+    emitOps (ops, maskSlot) {
+        if (!ops) return;
+        for (let i = 0; i < ops.length; i++) this.emitOp(ops[i], maskSlot);
+    }
+
+    emitOp (op, maskSlot) {
+        const m = maskPtr(maskSlot);
+        switch (op.kind) {
+        case 'foreverStart':
+            return;
+        case 'foreverEnd':
+            this.storePc(op.start | 0);
+            return;
+        case 'seq':
+            this.emitOps(op.body || [], maskSlot);
+            return;
+        case 'wait':
+            this.emitWait(op, m);
+            return;
+        case 'if':
+            this.emitIf(op, maskSlot);
+            return;
+        case 'changeX':
+            return this.laneStore(m, true, H.X, (simd, ptr) => {
+                this.loadColMaybe(ptr, simd);
+                this.expr(op.value, simd);
+                if (simd) this.f64x2add();
+                else this.f64add();
+                if (simd) this.clampXv();
+                else this.clampX();
+            });
+        case 'changeY':
+            return this.laneStore(m, true, H.Y, (simd, ptr) => {
+                this.loadColMaybe(ptr, simd);
+                this.expr(op.value, simd);
+                if (simd) this.f64x2add();
+                else this.f64add();
+                if (simd) this.clampYv();
+                else this.clampY();
+            });
+        case 'setX':
+            return this.laneStore(m, true, H.X, simd => {
+                this.expr(op.value, simd);
+                if (simd) this.clampXv();
+                else this.clampX();
+            });
+        case 'setY':
+            return this.laneStore(m, true, H.Y, simd => {
+                this.expr(op.value, simd);
+                if (simd) this.clampYv();
+                else this.clampY();
+            });
+        case 'gotoXY':
+            this.laneStore(m, true, H.X, simd => {
+                this.expr(op.x, simd);
+                if (simd) this.clampXv();
+                else this.clampX();
+            });
+            this.laneStore(m, true, H.Y, simd => {
+                this.expr(op.y, simd);
+                if (simd) this.clampYv();
+                else this.clampY();
+            });
+            return;
+        case 'setVar':
+        case 'changeVar': {
+            const off = varPtr(this.nMasks, this.varIndex[op.varId] || 0);
+            this.laneStore(m, true, off, (simd, ptr) => {
+                if (op.kind === 'changeVar') {
+                    this.loadColMaybe(ptr, simd);
+                    this.expr(op.value, simd);
+                    if (simd) this.f64x2add();
+                    else this.f64add();
+                } else this.expr(op.value, simd);
+            });
+            return;
+        }
+        default:
+        }
+    }
+
+    loadColMaybe (ptr, simd) {
+        if (simd) this.loadColV(ptr);
+        else this.loadCol(ptr);
+    }
+
+    laneStore (maskOff, checkFlags, ptr, emitVal) {
+        this.forPairs(() => {
+            this.okPair(maskOff, checkFlags);
+            emitVal(true, ptr);
+            this.maskedStoreF64x2(ptr);
+        }, () => {
+            this.emitOk(L_I, maskOff, checkFlags);
+            this.if0();
+            emitVal(false, ptr);
+            this.maskedStoreF64(ptr);
+            this.end();
+        });
+    }
+
+    emitWait (op, maskOff) {
+        this.i32c(0);
+        this.set(L_STILL);
+        this.forPairs(() => {
+            this.okPair(maskOff, false);
+            this.loadColV(H.WAIT);
+            this.tee(L_A);
+            this.f64c(0);
+            this.splatF64();
+            this.f64x2le();
+            this.set(L_B);
+            this.expr(op.duration, true);
+            this.nan0v();
+            this.get(L_A);
+            this.get(L_B);
+            this.bitselect();
+            this.get(P_DT);
+            this.splatF64();
+            this.f64x2sub();
+            this.tee(L_A);
+            this.f64c(1e-12);
+            this.splatF64();
+            this.f64x2gt();
+            this.set(L_B);
+            this.get(L_A);
+            this.f64c(0);
+            this.splatF64();
+            this.get(L_B);
+            this.bitselect();
+            this.maskedStoreF64x2(H.WAIT);
+            this.get(L_B);
+            this.get(L_M);
+            this.vand();
+            this.anyTrue();
+            this.get(L_STILL);
+            this.u8(0x72);
+            this.set(L_STILL);
+        }, () => {
+            this.emitOk(L_I, maskOff, false);
+            this.if0();
+            this.loadCol(H.WAIT);
+            this.tee(L_F);
+            this.f64c(0);
+            this.f64le();
+            this.if0();
+            this.expr(op.duration, false);
+            this.nan0();
+            this.set(L_F);
+            this.end();
+            this.get(L_F);
+            this.get(P_DT);
+            this.f64sub();
+            this.tee(L_F);
+            this.f64c(1e-12);
+            this.f64gt();
+            this.ify(0x7c);
+            this.i32c(1);
+            this.set(L_STILL);
+            this.get(L_F);
+            this.else0();
+            this.f64c(0);
+            this.end();
+            this.set(L_F);
+            this.addrF64(H.WAIT, L_I);
+            this.get(L_F);
+            this.f64store();
+            this.end();
+        });
+        this.get(L_STILL);
+        this.if0();
+        this.storePc(this.topPc);
+        this.end();
+    }
+
+    emitIf (op, maskSlot) {
+        const thenSlot = this.nextMask++;
+        const elseSlot = this.nextMask++;
+        const tm = maskPtr(thenSlot);
+        const em = maskPtr(elseSlot);
+        const pm = maskPtr(maskSlot);
+        this.i32c(0);
+        this.set(L_I);
+        this.block();
+        this.loop();
+        this.get(L_I);
+        this.get(P_N);
+        this.i32ges();
+        this.brif(1);
+        this.i32c(0);
+        this.set(L_TMP);
+        this.storeU8(tm, L_I);
+        this.storeU8(em, L_I);
+        this.loadU8(pm, L_I);
+        this.if0();
+        this.expr(op.condition, false);
+        this.truthyF();
+        this.if0();
+        this.i32c(1);
+        this.set(L_TMP);
+        this.storeU8(tm, L_I);
+        this.else0();
+        this.i32c(1);
+        this.set(L_TMP);
+        this.storeU8(em, L_I);
+        this.end();
+        this.end();
+        this.get(L_I);
+        this.i32c(1);
+        this.i32add();
+        this.set(L_I);
+        this.br(0);
+        this.end();
+        this.end();
+        this.emitOps(op.then || [], thenSlot);
+        if (op.else && op.else.length) this.emitOps(op.else, elseSlot);
+    }
+
+    clearHat () {
+        this.i32c(0);
+        this.set(L_I);
+        this.block();
+        this.loop();
+        this.get(L_I);
+        this.get(P_N);
+        this.i32ges();
+        this.brif(1);
+        this.i32c(0);
+        this.set(L_TMP);
+        this.storeU8(H.HAT, L_I);
+        this.get(L_I);
+        this.i32c(1);
+        this.i32add();
+        this.set(L_I);
+        this.br(0);
+        this.end();
+        this.end();
+        this.i32c(0);
+        this.i32c(0);
+        this.i32store();
+    }
+
+    dispatcher () {
+        const ops = this.ops;
+        const n = ops.length;
+        this.i32c(0);
+        this.i32load();
+        this.tee(L_PC);
+        this.i32c(0);
+        this.i32lts();
+        this.get(L_PC);
+        this.i32c(n);
+        this.i32ges();
+        this.u8(0x72);
+        this.if0();
+        this.i32c(0);
+        this.set(L_PC);
+        this.end();
+
+        this.i32c(0);
+        this.set(L_YIELDED);
+        this.block();
+        for (let i = n; i >= 0; i--) this.block();
+        this.get(L_PC);
+        this.u8(0x0e);
+        this.leb(n);
+        for (let i = 0; i < n; i++) this.leb(i);
+        this.leb(n);
+        for (let i = 0; i < n; i++) {
+            this.end();
+            this.topPc = i;
+            this.emitOp(ops[i], 0);
+        }
+        this.end();
+        this.get(L_YIELDED);
+        this.i32eqz();
+        this.if0();
+        this.clearHat();
+        this.end();
+        this.end();
+    }
+
+    body () {
+        this.get(P_N);
+        this.i32c(1);
+        this.i32lts();
+        this.if0();
+        this.ret();
+        this.end();
+        this.copyHatToMask0();
+        this.dispatcher();
+        this.u8(0x0b);
+    }
+}
+
+const compileBytes = (ops, varIds, nMasks) => {
+    const g = new Gen(ops, varIds, nMasks);
+    const locals = new W();
+    locals.leb(3);
+    locals.leb(8);
+    locals.u8(0x7f);
+    locals.leb(2);
+    locals.u8(0x7c);
+    locals.leb(4);
+    locals.u8(0x7b);
+    g.body();
+    const func = new W();
+    func.raw(locals.buf);
+    func.raw(g.buf);
+    const w = new W();
+    w.raw([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    w.section(1, b => {
+        b.leb(2);
+        b.u8(0x60);
+        b.leb(1);
+        b.u8(0x7f);
+        b.leb(0);
+        b.u8(0x60);
+        b.leb(3);
+        b.u8(0x7f);
+        b.u8(0x7f);
+        b.u8(0x7c);
+        b.leb(0);
+    });
+    w.section(2, b => {
+        b.leb(1);
+        b.leb(3);
+        b.raw([0x65, 0x6e, 0x76]);
+        b.leb(5);
+        b.raw([0x61, 0x62, 0x6f, 0x72, 0x74]);
+        b.u8(0x00);
+        b.leb(0);
+    });
+    w.section(3, b => {
+        b.leb(1);
+        b.leb(1);
+    });
+    w.section(5, b => {
+        b.leb(1);
+        b.u8(0x00);
+        b.leb(1);
+    });
+    w.section(7, b => {
+        b.leb(2);
+        b.leb(6);
+        b.raw([0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79]);
+        b.u8(0x02);
+        b.leb(0);
+        b.leb(4);
+        b.raw([0x74, 0x69, 0x63, 0x6b]);
+        b.u8(0x00);
+        b.leb(1);
+    });
+    w.section(10, b => {
+        b.leb(1);
+        b.leb(func.buf.length);
+        b.raw(func.buf);
+    });
+    return new Uint8Array(w.buf);
+};
+
+const ensurePages = (memory, bytes) => {
+    const need = Math.ceil(bytes / PAGE) || 1;
+    const have = memory.buffer.byteLength / PAGE;
+    if (need > have) memory.grow(need - have);
+};
+
+const copyF64 = (dst, dstOff, src, n) => {
+    new Float64Array(dst, dstOff, n).set(src.subarray(0, n));
+};
+
+const copyU8 = (dst, dstOff, src, n) => {
+    new Uint8Array(dst, dstOff, n).set(src.subarray(0, n));
+};
+
+const copyU32 = (dst, dstOff, src, n) => {
+    new Uint32Array(dst, dstOff, n).set(src.subarray(0, n));
+};
+
+const createKernel = ops => {
+    const varIds = collectVarIds(ops);
+    const nMasks = countMasks(ops);
+    const bytes = compileBytes(ops, varIds, nMasks);
+    const abort = () => {
+        throw new Error('sken abort');
+    };
+    const inst = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+        env: {abort}
+    });
+    const memory = inst.exports.memory;
+    const tick = inst.exports.tick;
+    return {
+        varIds,
+        nMasks,
+        memory,
+        tick,
+        sync (store, hat, n) {
+            const cap = store.capacity;
+            const layout = computeLayout(cap, varIds.length, nMasks);
+            ensurePages(memory, layout.byteSize);
+            const buf = memory.buffer;
+            const i32 = new Int32Array(buf);
+            i32[H.PC >> 2] = hat.pc | 0;
+            i32[H.X >> 2] = layout.x;
+            i32[H.Y >> 2] = layout.y;
+            i32[H.WAIT >> 2] = layout.wait;
+            i32[H.FLAGS >> 2] = layout.flags;
+            i32[H.ALIVE >> 2] = layout.alive;
+            i32[H.HAT >> 2] = layout.hat;
+            for (let s = 0; s < nMasks; s++) i32[(H.MASK >> 2) + s] = layout.masks[s];
+            for (let v = 0; v < varIds.length; v++) {
+                i32[(varPtr(nMasks, v) >> 2)] = layout.vars[v];
+            }
+            copyF64(buf, layout.x, store.x, n);
+            copyF64(buf, layout.y, store.y, n);
+            copyF64(buf, layout.wait, store.waitRemaining, n);
+            copyU32(buf, layout.flags, store.flags, n);
+            copyU8(buf, layout.alive, store.alive, n);
+            store.ensureHats(hat.id + 1);
+            copyU8(buf, layout.hat, store.hatActive[hat.id], n);
+            for (let v = 0; v < varIds.length; v++) {
+                copyF64(buf, layout.vars[v], store.ensureVar(varIds[v]), n);
+            }
+            this._layout = layout;
+        },
+        syncOut (store, hat, n) {
+            const buf = memory.buffer;
+            const layout = this._layout;
+            store.x.set(new Float64Array(buf, layout.x, n));
+            store.y.set(new Float64Array(buf, layout.y, n));
+            store.waitRemaining.set(new Float64Array(buf, layout.wait, n));
+            store.hatActive[hat.id].set(new Uint8Array(buf, layout.hat, n));
+            for (let v = 0; v < varIds.length; v++) {
+                store.ensureVar(varIds[v]).set(new Float64Array(buf, layout.vars[v], n));
+            }
+            hat.pc = new Int32Array(buf)[H.PC >> 2] | 0;
+        }
+    };
+};
+
+module.exports = {
+    SIMD_PROBE,
+    simdSupported,
+    canEmit,
+    createKernel,
+    compileBytes
+};

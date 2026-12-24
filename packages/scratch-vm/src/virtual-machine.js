@@ -197,6 +197,14 @@ class VirtualMachine extends EventEmitter {
      * When true, loops don't yield to redraw.
      * @param {boolean} turboModeOn Whether turbo mode should be set.
      */
+    /**
+     * Enable or disable sken (SoA VM). Off A/Bs against leftover jsgen.
+     * @param {boolean} on
+     */
+    setSken (on) {
+        this.runtime.setSken(on);
+    }
+
     setTurboMode (turboModeOn) {
         this.runtime.turboMode = !!turboModeOn;
         if (this.runtime.turboMode) {
