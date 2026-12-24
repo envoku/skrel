@@ -30,3 +30,7 @@ An opcode outside the supported set fails compile for that script. The thread st
 - `test/unit/compiler_500x.js` — one warp arithmetic/control workload; asserts compiled ops/s is at least 500× interpreter and that the compiled run did not enter `execute.js`.
 
 GitHub Actions workflow: `.github/workflows/skrel-compiler.yml`.
+
+## sken
+
+The product VM is [sken.md](sken.md): Scratch blocks as syntax, SoA + WASM SIMD as the tick. This JS compiler remains for residue I/O and the stage.

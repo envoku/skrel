@@ -101,12 +101,23 @@ class Sprite {
     }
 
     /**
+     * @returns {?object} Kernel IR for this sprite, or null
+     */
+    getSkenIR () {
+        return null;
+    }
+
+    /**
      * Create a clone of this sprite.
      * @param {string=} optLayerGroup Optional layer group the clone's drawable should be added to
      * Defaults to the sprite layer group
-     * @returns {!RenderedTarget} Newly created clone.
+     * @returns {?RenderedTarget} Newly created original, or null when sken appends a row
      */
     createClone (optLayerGroup) {
+        if (this.runtime && this.runtime.sken && this.clones.length > 0) {
+            this.runtime.enqueueSpawn(this.clones[0], '_myself_');
+            return null;
+        }
         const newClone = new RenderedTarget(this, this.runtime);
         newClone.isOriginal = this.clones.length === 0;
         this.clones.push(newClone);

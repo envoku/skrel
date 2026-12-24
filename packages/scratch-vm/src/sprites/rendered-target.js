@@ -983,6 +983,10 @@ class RenderedTarget extends Target {
         if (!this.runtime.clonesAvailable() || this.isStage) {
             return null; // Hit max clone limit, or this is the stage.
         }
+        if (this.runtime.sken) {
+            this.runtime.enqueueSpawn(this, '_myself_');
+            return null;
+        }
         this.runtime.changeCloneCounter(1);
         const newClone = this.sprite.createClone();
         // Copy all properties.
