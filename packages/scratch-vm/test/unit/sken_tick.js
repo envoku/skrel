@@ -135,6 +135,7 @@ test('broadcast stamp, mailbox, packed numeric lists, and PAUSE_IO stepper', t =
     t.equal(rt._skenBroadcastMailbox.length, 1);
     t.equal(store.listColumns.nums.length, 2);
     t.equal(store.listColumns.nums.data[0], 42);
+    store.hatActive[0].set([1, 1]);
     tick(store, {id: 0, pc: 0, ops: [{kind: 'listDeleteAll', listId: 'nums'}]}, 2, 1 / 60, rt);
     t.equal(store.listColumns.nums.length, 0);
 
