@@ -162,3 +162,50 @@ test('compact destroys clone drawables; skip upload without renderer', t => {
     t.equal(renderer.batches.length, 0);
     t.end();
 });
+
+test('wasm spatial-hash circle touching matches named sprite rows (1024 rows)', t => {
+    const {SkenStore} = require('../../src/compiler/sken/soa');
+    const {createProjectModule} = require('../../src/compiler/sken/module');
+    const wasmgen = require('../../src/compiler/sken/wasmgen');
+    if (!wasmgen.simdSupported()) {
+        t.end();
+        return;
+    }
+    const makeS = name => {
+        const sp = {name, costumes: [{name: 'a', size: [20, 20]}], clones: [{}]};
+        const st = new SkenStore(sp);
+        st.alive[0] = 1; st.visible[0] = 1; st.size[0] = 100; st.liveCount = 1;
+        return st;
+    };
+    const sSelf = makeS('Self');
+    const sOther = makeS('Target');
+    for (let i = 1; i < 1024; i++) {
+        sSelf.appendFrom(0);
+        sSelf.x[i] = 100; sSelf.y[i] = 100;
+    }
+    sSelf.x[0] = 5; sSelf.y[0] = 0;
+    sSelf.x[500] = -48; sSelf.y[500] = 50;
+    sOther.x[0] = 0; sOther.y[0] = 0;
+    const r2 = sOther.appendFrom(0);
+    sOther.x[r2] = -50; sOther.y[r2] = 50;
+    sSelf.ensureHats(1); sSelf.hatActive[0].fill(1, 0, 1024);
+
+    const ops = [
+        {kind: 'if', condition: {kind: 'touching', object: {kind: 'const', value: 'Target'}}, then: [
+            {kind: 'setX', value: {kind: 'const', value: 77}}
+        ]}
+    ];
+    t.equal(wasmgen.canEmit(ops), true);
+    const rt = {
+        turboMode: false,
+        getSpriteTargetByName: n => (n === 'Target' ? {sprite: sOther.sprite} : null),
+        getSken: sp => (sp === sOther.sprite ? sOther : sSelf)
+    };
+    const mod = createProjectModule([{store: sSelf, hats: [{id: 0, pc: 0, kernel: true, ops}]}]);
+    mod.tick(1 / 60, rt);
+    t.equal(sSelf.x[0], 77);
+    t.equal(sSelf.x[1], 100);
+    t.equal(sSelf.x[500], 77);
+    t.equal(sSelf.x[1023], 100);
+    t.end();
+});

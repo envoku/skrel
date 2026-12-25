@@ -112,3 +112,36 @@ test('runtime.sken true; getSkenStats backend wasm or js-scan', t => {
     t.ok(b === 'wasm' || b === 'js-scan');
     t.end();
 });
+
+test('broadcast stamp, mailbox, packed numeric lists, and PAUSE_IO stepper', t => {
+    const {SkenStore} = require('../../src/compiler/sken/soa');
+    const {tick} = require('../../src/compiler/sken/tick');
+    const {pauseRow, isPaused, stepPauseQueue} = require('../../src/compiler/sken/pause_io');
+    const recvHat = {id: 1, opcode: 'event_whenbroadcastreceived', broadcastName: 'go', kernel: true, pc: 0, ops: []};
+    const sprite = {getSkenIR: () => ({hats: [recvHat]})};
+    const store = new SkenStore(sprite);
+    store.liveCount = 2;
+    store.alive.set([1, 1]);
+    store.ensureHats(2);
+    store.hatActive[0].set([1, 1]);
+    const rt = {sken: true, turboMode: false, getSken: () => store, _skenBroadcastMailbox: []};
+    tick(store, {id: 0, pc: 0, ops: [
+        {kind: 'broadcast', message: {kind: 'const', value: 'go'}},
+        {kind: 'listAdd', listId: 'nums', item: {kind: 'const', value: 10}},
+        {kind: 'listReplace', listId: 'nums', index: {kind: 'const', value: 1}, item: {kind: 'const', value: 42}}
+    ]}, 2, 1 / 60, rt);
+    t.equal(store.hatActive[1][0], 1);
+    t.equal(store.hatActive[1][1], 1);
+    t.equal(rt._skenBroadcastMailbox.length, 1);
+    t.equal(store.listColumns.nums.length, 2);
+    t.equal(store.listColumns.nums.data[0], 42);
+    tick(store, {id: 0, pc: 0, ops: [{kind: 'listDeleteAll', listId: 'nums'}]}, 2, 1 / 60, rt);
+    t.equal(store.listColumns.nums.length, 0);
+
+    t.equal(pauseRow(store, 1, {kind: 'ask'}), true);
+    t.equal(isPaused(store, 1), true);
+    t.equal(stepPauseQueue(store, () => false), 0);
+    t.equal(stepPauseQueue(store, (r, m) => r === 1 && m.kind === 'ask'), 1);
+    t.equal(isPaused(store, 1), false);
+    t.end();
+});
