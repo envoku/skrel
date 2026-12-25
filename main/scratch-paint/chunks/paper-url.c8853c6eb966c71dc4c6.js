@@ -1,0 +1,1 @@
+"use strict";(Array.isArray(globalThis.webpackChunk_skrel_paint)?globalThis.webpackChunk_skrel_paint:globalThis.webpackChunk_skrel_paint=[]).push([[279],{5486(s,a,e){s.exports=e.p+"assets/paper-core.min.8852eb425c10cd1c3828.js?resource"}}]);
