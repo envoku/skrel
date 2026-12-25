@@ -40,7 +40,7 @@ const stampStartAsClone = (runtime, sprite, row) => {
 };
 
 const tryKernelHat = (runtime, target, topId) => {
-    if (!runtime.sken || !target || target.isStage) return false;
+    if (!runtime.sken || !target) return false;
     const hat = findKernelHat(target.sprite, topId);
     if (!hat) return false;
     const store = runtime.getSken(target.sprite);
@@ -53,14 +53,34 @@ const tryKernelHat = (runtime, target, topId) => {
 const shouldSkipThread = (runtime, target, topId, opts) => {
     if (!runtime.sken) return false;
     if (opts && (opts.stackClick || opts.updateMonitor)) return false;
-    if (!target || target.isStage) return false;
+    if (!target) return false;
     return Boolean(findKernelHat(target.sprite, topId));
+};
+
+const stampBroadcast = (runtime, sprite, message) => {
+    if (!runtime || !runtime.sken || !sprite || message == null) return 0;
+    const ir = sprite.getSkenIR();
+    if (!ir) return 0;
+    const store = runtime.getSken(sprite);
+    if (!store) return 0;
+    const targetName = String(message).toLowerCase();
+    let stamped = 0;
+    for (let i = 0; i < ir.hats.length; i++) {
+        const hat = ir.hats[i];
+        if (hat.opcode === 'event_whenbroadcastreceived' && hat.kernel &&
+            hat.broadcastName != null && String(hat.broadcastName).toLowerCase() === targetName) {
+            stampHatRows(store, hat);
+            stamped++;
+        }
+    }
+    return stamped;
 };
 
 module.exports = {
     findKernelHat,
     stampHatRows,
     stampStartAsClone,
+    stampBroadcast,
     tryKernelHat,
     shouldSkipThread
 };

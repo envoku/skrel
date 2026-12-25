@@ -15,7 +15,19 @@ const H = {
     FLAGS: 16,
     ALIVE: 20,
     HAT: 24,
-    MASK: 28
+    DIR: 28,
+    SIZE: 32,
+    VIS: 36,
+    COSTUME: 40,
+    ROT: 44,
+    PCBOUND: 48,
+    RNG: 52,
+    COSTUME_COUNT: 56,
+    SPAWN_COUNT: 60,
+    SPAWN_RING: 64,
+    SPAWN_CAP: 68,
+    EFF: 72, // 7 * 4 = 28 bytes (72..99)
+    MASK: 100
 };
 
 const P_N = 1;
@@ -46,18 +58,46 @@ const WASM_STMT = {
     setX: true,
     setY: true,
     gotoXY: true,
+    pointInDirection: true,
+    turnRight: true,
+    turnLeft: true,
+    setRotationStyle: true,
+    show: true,
+    hide: true,
+    setSize: true,
+    changeSize: true,
+    nextCostume: true,
+    switchCostume: true,
+    setEffect: true,
+    changeEffect: true,
+    clearEffects: true,
     setVar: true,
-    changeVar: true
+    changeVar: true,
+    deleteClone: true,
+    createClone: true,
+    stop: true
 };
 const WASM_EXPR = {
     const: true,
     x: true,
     y: true,
+    direction: true,
+    size: true,
+    costumeNumber: true,
     var: true,
     binary: true,
+    unary: true,
+    mathop: true,
     compare: true,
     logic: true,
-    not: true
+    not: true,
+    random: true
+};
+const WASM_MATHOP = {
+    abs: true,
+    floor: true,
+    ceiling: true,
+    sqrt: true
 };
 const BIN_OPS = {
     '+': true,
@@ -320,9 +360,24 @@ class W {
         this.u8(0x65);
     }
 
-    f64trunc () {
-        this.u8(0x9d);
-    }
+    i32sub () { this.u8(0x6b); }
+    i32mul () { this.u8(0x6c); }
+    i32remu () { this.u8(0x70); }
+    i32gts () { this.u8(0x4a); }
+    f64convI32u () { this.u8(0xb8); }
+    f64convI32s () { this.u8(0xb7); }
+    i32truncF64s () { this.u8(0xaa); }
+    f64abs () { this.u8(0x99); }
+    f64ceil () { this.u8(0x9b); }
+    f64floor () { this.u8(0x9c); }
+    f64trunc () { this.u8(0x9d); }
+    f64nearest () { this.u8(0x9e); }
+    f64sqrt () { this.u8(0x9f); }
+    f64x2abs () { this.simd(0xec); }
+    f64x2ceil () { this.simd(0x74); }
+    f64x2floor () { this.simd(0x75); }
+    f64x2nearest () { this.simd(0x94); }
+    f64x2sqrt () { this.simd(0xef); }
 
     bitselect () {
         this.simd(0x52);
@@ -677,9 +732,12 @@ const canEmitExpr = node => {
     if (!node) return true;
     if (!WASM_EXPR[node.kind]) return false;
     if (node.kind === 'binary' && !BIN_OPS[node.op]) return false;
+    if (node.kind === 'mathop' && !WASM_MATHOP[node.operator]) return false;
     if (node.kind === 'var' && !node.varId) return false;
     if (node.left && !canEmitExpr(node.left)) return false;
     if (node.right && !canEmitExpr(node.right)) return false;
+    if (node.from && !canEmitExpr(node.from)) return false;
+    if (node.to && !canEmitExpr(node.to)) return false;
     if (node.value && typeof node.value === 'object' && node.value.kind && !canEmitExpr(node.value)) {
         return false;
     }
@@ -697,6 +755,15 @@ const canEmitOp = op => {
     if (op.condition && !canEmitExpr(op.condition)) return false;
     if (op.x && !canEmitExpr(op.x)) return false;
     if (op.y && !canEmitExpr(op.y)) return false;
+    if (op.direction && !canEmitExpr(op.direction)) return false;
+    if (op.degrees && !canEmitExpr(op.degrees)) return false;
+    if (op.size && !canEmitExpr(op.size)) return false;
+    if (op.delta && !canEmitExpr(op.delta)) return false;
+    if (op.kind === 'switchCostume') {
+        if (op.costumeIndex == null && (!op.costume || !canEmitExpr(op.costume))) return false;
+    }
+    if ((op.kind === 'setEffect' || op.kind === 'changeEffect') && (op.effectIndex < 0 || op.effectIndex >= 7)) return false;
+    if (op.kind === 'createClone' && op.option && op.option.kind === 'const' && op.option.value !== '_myself_') return false;
     return true;
 };
 
@@ -715,6 +782,8 @@ const collectVarIds = ops => {
         if (node.kind === 'var') add(node.varId);
         if (node.left) walkE(node.left);
         if (node.right) walkE(node.right);
+        if (node.from) walkE(node.from);
+        if (node.to) walkE(node.to);
         if (node.value && typeof node.value === 'object' && node.value.kind) walkE(node.value);
     };
     const walk = list => {
@@ -727,6 +796,11 @@ const collectVarIds = ops => {
             walkE(op.condition);
             walkE(op.x);
             walkE(op.y);
+            walkE(op.direction);
+            walkE(op.degrees);
+            walkE(op.size);
+            walkE(op.delta);
+            walkE(op.costume);
             walk(op.body);
             walk(op.then);
             walk(op.else);
@@ -758,30 +832,37 @@ const varPtr = (nMasks, vi) => H.MASK + (nMasks << 2) + (vi << 2);
 
 const computeLayout = (cap, nVars, nMasks) => {
     let o = DATA;
-    const x = o;
-    o += cap * 8;
-    const y = o;
-    o += cap * 8;
-    const wait = o;
-    o += cap * 8;
+    const x = o; o += cap * 8;
+    const y = o; o += cap * 8;
+    const wait = o; o += cap * 8;
+    const dir = o; o += cap * 8;
+    const size = o; o += cap * 8;
+    const effects = [];
+    for (let e = 0; e < 7; e++) {
+        effects.push(o);
+        o += cap * 8;
+    }
     const vars = [];
     for (let i = 0; i < nVars; i++) {
         vars.push(o);
         o += cap * 8;
     }
     o = (o + 3) & ~3;
-    const flags = o;
-    o += cap * 4;
-    const alive = o;
-    o += cap;
-    const hat = o;
-    o += cap;
+    const flags = o; o += cap * 4;
+    const costume = o; o += cap * 4;
+    const pcBound = o; o += cap * 4;
+    const rng = o; o += cap * 4;
+    const spawnRing = o; o += cap * 4;
+    const vis = o; o += cap;
+    const rot = o; o += cap;
+    const alive = o; o += cap;
+    const hat = o; o += cap;
     const masks = [];
     for (let i = 0; i < nMasks; i++) {
         masks.push(o);
         o += cap;
     }
-    return {byteSize: o, x, y, wait, vars, flags, alive, hat, masks};
+    return {byteSize: o, x, y, wait, dir, size, effects, vars, flags, costume, pcBound, rng, spawnRing, vis, rot, alive, hat, masks};
 };
 
 class Gen extends W {
@@ -850,6 +931,108 @@ class Gen extends W {
             return simd ? this.loadColV(H.X) : this.loadCol(H.X);
         case 'y':
             return simd ? this.loadColV(H.Y) : this.loadCol(H.Y);
+        case 'direction':
+            return simd ? this.loadColV(H.DIR) : this.loadCol(H.DIR);
+        case 'size':
+            return simd ? this.loadColV(H.SIZE) : this.loadCol(H.SIZE);
+        case 'costumeNumber':
+            if (simd) {
+                this.addrI32(H.COSTUME, L_I);
+                this.i32load();
+                this.i32c(1);
+                this.i32add();
+                this.f64convI32s();
+                this.splatF64();
+                this.get(L_I);
+                this.i32c(1);
+                this.i32add();
+                this.set(L_TMP);
+                this.addrI32(H.COSTUME, L_TMP);
+                this.i32load();
+                this.i32c(1);
+                this.i32add();
+                this.f64convI32s();
+                this.u8(0xfd); this.leb(0x1a); this.u8(1); // f64x2.replace_lane 1
+            } else {
+                this.addrI32(H.COSTUME, L_I);
+                this.i32load();
+                this.i32c(1);
+                this.i32add();
+                this.f64convI32s();
+            }
+            return;
+        case 'unary':
+            this.expr(node.value, simd);
+            if (simd) this.f64x2nearest();
+            else this.f64nearest();
+            return;
+        case 'mathop':
+            this.expr(node.value, simd);
+            switch (node.operator) {
+            case 'abs': if (simd) this.f64x2abs(); else this.f64abs(); break;
+            case 'floor': if (simd) this.f64x2floor(); else this.f64floor(); break;
+            case 'ceiling': if (simd) this.f64x2ceil(); else this.f64ceil(); break;
+            case 'sqrt': if (simd) this.f64x2sqrt(); else this.f64sqrt(); break;
+            default: break;
+            }
+            return;
+        case 'random': {
+            const emitOneRng = idxLocal => {
+                this.addrI32(H.RNG, idxLocal);
+                this.tee(L_ADDR);
+                this.i32load();
+                this.tee(L_TMP);
+                this.i32eqz();
+                this.if0();
+                this.get(idxLocal);
+                this.i32c(1);
+                this.i32add();
+                this.i32c(0x9e3779b9 | 0);
+                this.i32mul();
+                this.set(L_TMP);
+                this.end();
+                this.get(L_TMP);
+                this.i32c(1664525);
+                this.i32mul();
+                this.i32c(1013904223);
+                this.i32add();
+                this.set(L_TMP);
+                this.get(L_ADDR);
+                this.get(L_TMP);
+                this.i32store();
+                this.get(L_TMP);
+                this.f64convI32u();
+                this.f64c(4294967296);
+                this.f64div();
+            };
+            if (simd) {
+                this.expr(node.from, false);
+                this.set(L_F);
+                this.expr(node.to, false);
+                this.set(L_F2);
+                emitOneRng(L_I);
+                this.get(L_F2);
+                this.get(L_F);
+                this.f64sub();
+                this.f64mul();
+                this.get(L_F);
+                this.f64add();
+                this.splatF64();
+            } else {
+                this.expr(node.from, false);
+                this.set(L_F);
+                this.expr(node.to, false);
+                this.set(L_F2);
+                emitOneRng(L_I);
+                this.get(L_F2);
+                this.get(L_F);
+                this.f64sub();
+                this.f64mul();
+                this.get(L_F);
+                this.f64add();
+            }
+            return;
+        }
         case 'var': {
             const off = varPtr(this.nMasks, this.varIndex[node.varId] || 0);
             return simd ? this.loadColV(off) : this.loadCol(off);
@@ -1063,6 +1246,268 @@ class Gen extends W {
                 if (simd) this.clampYv();
                 else this.clampY();
             });
+            return;
+        case 'pointInDirection':
+        case 'turnRight':
+        case 'turnLeft': {
+            const isTurn = op.kind !== 'pointInDirection';
+            const sign = op.kind === 'turnLeft' ? -1 : 1;
+            const e = isTurn ? op.degrees : op.direction;
+            this.laneStore(m, true, H.DIR, (simd, ptr) => {
+                if (isTurn) {
+                    this.loadColMaybe(ptr, simd);
+                    this.expr(e, simd);
+                    if (sign < 0) {
+                        if (simd) this.f64x2sub(); else this.f64sub();
+                    } else {
+                        if (simd) this.f64x2add(); else this.f64add();
+                    }
+                } else {
+                    this.expr(e, simd);
+                }
+            });
+            return;
+        }
+        case 'show':
+        case 'hide': {
+            const val = op.kind === 'show' ? 1 : 0;
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.i32c(val);
+            this.set(L_TMP);
+            this.storeU8(H.VIS, L_I);
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        }
+        case 'setSize':
+        case 'changeSize':
+            this.laneStore(m, true, H.SIZE, (simd, ptr) => {
+                if (op.kind === 'changeSize') {
+                    this.loadColMaybe(ptr, simd);
+                    this.expr(op.delta, simd);
+                    if (simd) this.f64x2add(); else this.f64add();
+                } else {
+                    this.expr(op.size, simd);
+                }
+                this.f64c(5);
+                if (simd) { this.splatF64(); this.f64x2max(); }
+                else this.f64max();
+            });
+            return;
+        case 'setEffect':
+        case 'changeEffect': {
+            const off = H.EFF + ((op.effectIndex | 0) << 2);
+            this.laneStore(m, true, off, (simd, ptr) => {
+                if (op.kind === 'changeEffect') {
+                    this.loadColMaybe(ptr, simd);
+                    this.expr(op.value, simd);
+                    if (simd) this.f64x2add(); else this.f64add();
+                } else {
+                    this.expr(op.value, simd);
+                }
+            });
+            return;
+        }
+        case 'clearEffects':
+            for (let e = 0; e < 7; e++) {
+                this.laneStore(m, true, H.EFF + (e << 2), simd => {
+                    this.f64c(0);
+                    if (simd) this.splatF64();
+                });
+            }
+            return;
+        case 'setRotationStyle': {
+            const rs = op.style === 'left-right' ? 1 : (op.style === "don't rotate" ? 2 : 0);
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.i32c(rs);
+            this.set(L_TMP);
+            this.storeU8(H.ROT, L_I);
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        }
+        case 'nextCostume':
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.addrI32(H.COSTUME, L_I);
+            this.tee(L_ADDR);
+            this.i32load();
+            this.i32c(1);
+            this.i32add();
+            this.i32c(H.COSTUME_COUNT);
+            this.i32load();
+            this.i32remu();
+            this.set(L_TMP);
+            this.get(L_ADDR);
+            this.get(L_TMP);
+            this.i32store();
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        case 'switchCostume':
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.addrI32(H.COSTUME, L_I);
+            if (op.costumeIndex != null) {
+                this.i32c(op.costumeIndex | 0);
+            } else {
+                this.expr(op.costume, false);
+                this.f64c(1);
+                this.f64sub();
+                this.i32truncF64s();
+            }
+            this.i32c(H.COSTUME_COUNT);
+            this.i32load();
+            this.i32remu();
+            this.i32store();
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        case 'deleteClone':
+            this.i32c(1);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.i32c(0);
+            this.set(L_TMP);
+            this.storeU8(H.ALIVE, L_I);
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        case 'createClone':
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.i32c(H.SPAWN_COUNT);
+            this.i32load();
+            this.tee(L_TMP);
+            this.i32c(H.SPAWN_CAP);
+            this.i32load();
+            this.i32lts();
+            this.if0();
+            this.i32c(H.SPAWN_RING);
+            this.i32load();
+            this.get(L_TMP);
+            this.i32c(2);
+            this.i32shl();
+            this.i32add();
+            this.get(L_I);
+            this.i32store();
+            this.i32c(H.SPAWN_COUNT);
+            this.get(L_TMP);
+            this.i32c(1);
+            this.i32add();
+            this.i32store();
+            this.end();
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        case 'stop':
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.loadU8(m, L_I);
+            this.if0();
+            this.i32c(0);
+            this.set(L_TMP);
+            this.storeU8(H.HAT, L_I);
+            this.storeU8(m, L_I);
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
             return;
         case 'setVar':
         case 'changeVar': {
@@ -1408,6 +1853,19 @@ const createKernel = ops => {
             i32[H.FLAGS >> 2] = layout.flags;
             i32[H.ALIVE >> 2] = layout.alive;
             i32[H.HAT >> 2] = layout.hat;
+            i32[H.DIR >> 2] = layout.dir;
+            i32[H.SIZE >> 2] = layout.size;
+            i32[H.VIS >> 2] = layout.vis;
+            i32[H.COSTUME >> 2] = layout.costume;
+            i32[H.ROT >> 2] = layout.rot;
+            i32[H.PCBOUND >> 2] = layout.pcBound;
+            i32[H.RNG >> 2] = layout.rng;
+            const costumes = store.sprite && store.sprite.costumes;
+            i32[H.COSTUME_COUNT >> 2] = costumes && costumes.length ? costumes.length : 1;
+            i32[H.SPAWN_COUNT >> 2] = 0;
+            i32[H.SPAWN_RING >> 2] = layout.spawnRing;
+            i32[H.SPAWN_CAP >> 2] = cap;
+            for (let e = 0; e < 7; e++) i32[(H.EFF >> 2) + e] = layout.effects[e];
             for (let s = 0; s < nMasks; s++) i32[(H.MASK >> 2) + s] = layout.masks[s];
             for (let v = 0; v < varIds.length; v++) {
                 i32[(varPtr(nMasks, v) >> 2)] = layout.vars[v];
@@ -1415,7 +1873,16 @@ const createKernel = ops => {
             copyF64(buf, layout.x, store.x, n);
             copyF64(buf, layout.y, store.y, n);
             copyF64(buf, layout.wait, store.waitRemaining, n);
+            copyF64(buf, layout.dir, store.direction, n);
+            copyF64(buf, layout.size, store.size, n);
+            for (let e = 0; e < 7; e++) copyF64(buf, layout.effects[e], store.effects[e], n);
             copyU32(buf, layout.flags, store.flags, n);
+            copyU32(buf, layout.costume, store.costume, n);
+            copyU32(buf, layout.pcBound, store.pcBounded, n);
+            if (!store.rngSeed || store.rngSeed.length < cap) store.rngSeed = new Uint32Array(cap);
+            copyU32(buf, layout.rng, store.rngSeed, n);
+            copyU8(buf, layout.vis, store.visible, n);
+            copyU8(buf, layout.rot, store.rotationStyle, n);
             copyU8(buf, layout.alive, store.alive, n);
             store.ensureHats(hat.id + 1);
             copyU8(buf, layout.hat, store.hatActive[hat.id], n);
@@ -1424,17 +1891,37 @@ const createKernel = ops => {
             }
             this._layout = layout;
         },
-        syncOut (store, hat, n) {
+        syncOut (store, hat, n, runtime) {
             const buf = memory.buffer;
             const layout = this._layout;
+            const i32 = new Int32Array(buf);
             store.x.set(new Float64Array(buf, layout.x, n));
             store.y.set(new Float64Array(buf, layout.y, n));
             store.waitRemaining.set(new Float64Array(buf, layout.wait, n));
+            store.direction.set(new Float64Array(buf, layout.dir, n));
+            store.size.set(new Float64Array(buf, layout.size, n));
+            for (let e = 0; e < 7; e++) {
+                store.effects[e].set(new Float64Array(buf, layout.effects[e], n));
+            }
+            store.visible.set(new Uint8Array(buf, layout.vis, n));
+            store.rotationStyle.set(new Uint8Array(buf, layout.rot, n));
+            store.alive.set(new Uint8Array(buf, layout.alive, n));
+            store.costume.set(new Int32Array(buf, layout.costume, n));
+            store.pcBounded.set(new Int32Array(buf, layout.pcBound, n));
+            store.rngSeed.set(new Uint32Array(buf, layout.rng, n));
             store.hatActive[hat.id].set(new Uint8Array(buf, layout.hat, n));
             for (let v = 0; v < varIds.length; v++) {
                 store.ensureVar(varIds[v]).set(new Float64Array(buf, layout.vars[v], n));
             }
-            hat.pc = new Int32Array(buf)[H.PC >> 2] | 0;
+            const spawnCount = i32[H.SPAWN_COUNT >> 2] | 0;
+            if (spawnCount > 0 && runtime && typeof runtime.enqueueSpawn === 'function') {
+                const ring = new Int32Array(buf, layout.spawnRing, spawnCount);
+                const original = store.sprite && store.sprite.clones && store.sprite.clones[0];
+                for (let s = 0; s < spawnCount; s++) {
+                    runtime.enqueueSpawn(original, '_myself_', ring[s]);
+                }
+            }
+            hat.pc = i32[H.PC >> 2] | 0;
         }
     };
 };

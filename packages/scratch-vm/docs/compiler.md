@@ -2,6 +2,8 @@
 
 Leftover path for the stage and residue I/O. The product VM is [sken.md](sken.md): Scratch blocks as syntax, SoA + WASM SIMD as the tick.
 
+Kernel hats compile to one stage WASM `tick` ([sken.md](sken.md)). This JS path is residue only: non-kernel hats (strings, `ask`/`say`, monitors, stack-click, pen, audio, pixel collision). Do not emit per-script WASM here.
+
 Supported top-level scripts still compile to JavaScript. The per-block interpreter in `execute.js` stays as the fallback and the semantic oracle.
 
 `runtime.compilerEnabled` defaults to `true`. Set it `false` to force the interpreter. `runtime.sken` defaults to `true`; `setSken(false)` A/Bs this JS path against sken.

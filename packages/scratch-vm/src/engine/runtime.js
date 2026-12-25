@@ -346,6 +346,7 @@ class Runtime extends EventEmitter {
         this.cloneLimitOverride = null;
 
         this._skenStores = new Map();
+        this._skenBroadcastMailbox = [];
         this._spawnQueue = [];
 
         /**
@@ -2657,11 +2658,12 @@ class Runtime extends EventEmitter {
      */
     getSken (sprite) {
         if (!this.sken || !sprite) return null;
-        if (this._isStageSprite(sprite)) return null;
+        const isStage = this._isStageSprite(sprite);
         const original = sprite.clones[0];
         let store = this._skenStores.get(sprite);
         if (!store) {
             store = new SkenStore(sprite);
+            store.isStage = isStage;
             this._skenStores.set(sprite, store);
             if (original) {
                 store.seedFromTarget(original, 0);
@@ -2784,6 +2786,7 @@ class Runtime extends EventEmitter {
         const renderer = this.renderer;
         if (!renderer) return;
         this._skenStores.forEach(store => {
+            if (store.isStage) return;
             this._ensureSkenDrawables(store);
             if (typeof renderer.updateDrawableBatch !== 'function') return;
             const n = store.liveCount;
@@ -2814,6 +2817,18 @@ class Runtime extends EventEmitter {
                 if (hats[i].kernel) skenTick(store, hats[i], n, dtSec, this);
             }
         });
+        if (this._skenBroadcastMailbox.length) {
+            const mail = this._skenBroadcastMailbox;
+            this._skenBroadcastMailbox = [];
+            for (let m = 0; m < mail.length; m++) {
+                const {message, fromSprite} = mail[m];
+                this._skenStores.forEach(s => {
+                    if (s.sprite && s.sprite !== fromSprite) {
+                        skenHats.stampBroadcast(this, s.sprite, message);
+                    }
+                });
+            }
+        }
     }
 
     _compactSkenStores () {

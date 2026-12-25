@@ -1,6 +1,7 @@
 const {KERNEL_BUDGET_MS, TURBO_KERNEL_ITERS, STAGE_X, STAGE_Y} = require('./ir');
-const {FLAG_PAUSE_IO} = require('./soa');
+const {FLAG_PAUSE_IO, EFFECT_COUNT, ROTATION_ALL_AROUND, ROTATION_LEFT_RIGHT, ROTATION_NONE} = require('./soa');
 const collide = require('./collide');
+const skenHats = require('./hats');
 const wasmgen = require('./wasmgen');
 
 let backend = 'js-scan';
@@ -36,6 +37,12 @@ const evalExpr = (ctx, node, i) => {
         return store.x[i];
     case 'y':
         return store.y[i];
+    case 'direction':
+        return store.direction[i];
+    case 'size':
+        return store.size[i];
+    case 'costumeNumber':
+        return (store.costume[i] | 0) + 1;
     case 'var': {
         const col = store.ensureVar(node.varId);
         return col[i];
@@ -86,13 +93,13 @@ const evalExpr = (ctx, node, i) => {
         const b = toNum(evalExpr(ctx, node.to, i));
         const lo = a < b ? a : b;
         const hi = a < b ? b : a;
-        if (!store._rngSeed || store._rngSeed.length < store.capacity) {
-            store._rngSeed = new Uint32Array(store.capacity);
+        if (!store.rngSeed || store.rngSeed.length < store.capacity) {
+            store.rngSeed = new Uint32Array(store.capacity);
         }
-        let s = store._rngSeed[i];
+        let s = store.rngSeed[i];
         if (!s) s = (i + 1) * 0x9e3779b9;
         s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-        store._rngSeed[i] = s;
+        store.rngSeed[i] = s;
         const u = s / 4294967296;
         if (Number.isInteger(lo) && Number.isInteger(hi)) {
             return lo + Math.floor(u * (hi - lo + 1));
@@ -244,6 +251,245 @@ const execOp = (ctx, op, mask) => {
             store.y[i] = clampY(toNum(evalExpr(ctx, op.y, i)));
         }
         return CONT;
+    case 'pointInDirection':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            let d = toNum(evalExpr(ctx, op.direction, i));
+            d = ((((d + 179) % 360) + 360) % 360) - 179;
+            store.direction[i] = d;
+        }
+        return CONT;
+    case 'turnRight':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            let d = store.direction[i] + toNum(evalExpr(ctx, op.degrees, i));
+            d = ((((d + 179) % 360) + 360) % 360) - 179;
+            store.direction[i] = d;
+        }
+        return CONT;
+    case 'turnLeft':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            let d = store.direction[i] - toNum(evalExpr(ctx, op.degrees, i));
+            d = ((((d + 179) % 360) + 360) % 360) - 179;
+            store.direction[i] = d;
+        }
+        return CONT;
+    case 'moveSteps':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            const steps = toNum(evalExpr(ctx, op.steps, i));
+            const rad = (90 - store.direction[i]) * Math.PI / 180;
+            store.x[i] = clampX(store.x[i] + steps * Math.cos(rad));
+            store.y[i] = clampY(store.y[i] + steps * Math.sin(rad));
+        }
+        return CONT;
+    case 'setRotationStyle': {
+        const rs = op.style === 'left-right' ? ROTATION_LEFT_RIGHT :
+            (op.style === "don't rotate" ? ROTATION_NONE : ROTATION_ALL_AROUND);
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            store.rotationStyle[i] = rs;
+        }
+        return CONT;
+    }
+    case 'ifOnEdgeBounce':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            const r = collide.radius(store, i);
+            let dx = Math.sin(store.direction[i] * Math.PI / 180);
+            let dy = Math.cos(store.direction[i] * Math.PI / 180);
+            let bounced = false;
+            if (store.x[i] - r < -STAGE_X) {
+                store.x[i] = -STAGE_X + r;
+                dx = Math.abs(dx);
+                bounced = true;
+            } else if (store.x[i] + r > STAGE_X) {
+                store.x[i] = STAGE_X - r;
+                dx = -Math.abs(dx);
+                bounced = true;
+            }
+            if (store.y[i] - r < -STAGE_Y) {
+                store.y[i] = -STAGE_Y + r;
+                dy = Math.abs(dy);
+                bounced = true;
+            } else if (store.y[i] + r > STAGE_Y) {
+                store.y[i] = STAGE_Y - r;
+                dy = -Math.abs(dy);
+                bounced = true;
+            }
+            if (bounced) {
+                store.direction[i] = Math.atan2(dx, dy) * 180 / Math.PI;
+            }
+        }
+        return CONT;
+    case 'glide': {
+        let anyActive = false;
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            if (!store.glideActive[i]) {
+                const dur = toNum(evalExpr(ctx, op.duration, i));
+                const tx = clampX(toNum(evalExpr(ctx, op.x, i)));
+                const ty = clampY(toNum(evalExpr(ctx, op.y, i)));
+                if (!(dur > 0)) {
+                    store.x[i] = tx;
+                    store.y[i] = ty;
+                    continue;
+                }
+                store.glideActive[i] = 1;
+                store.glideDuration[i] = dur;
+                store.glideStartX[i] = store.x[i];
+                store.glideStartY[i] = store.y[i];
+                store.glideTargetX[i] = tx;
+                store.glideTargetY[i] = ty;
+                store.waitRemaining[i] = dur;
+            }
+            const rem = store.waitRemaining[i] - ctx.dtSec;
+            if (rem <= 0) {
+                store.x[i] = store.glideTargetX[i];
+                store.y[i] = store.glideTargetY[i];
+                store.waitRemaining[i] = 0;
+                store.glideActive[i] = 0;
+            } else {
+                store.waitRemaining[i] = rem;
+                const t = 1 - (rem / store.glideDuration[i]);
+                store.x[i] = store.glideStartX[i] + (store.glideTargetX[i] - store.glideStartX[i]) * t;
+                store.y[i] = store.glideStartY[i] + (store.glideTargetY[i] - store.glideStartY[i]) * t;
+                anyActive = true;
+            }
+        }
+        return anyActive ? YIELD : CONT;
+    }
+    case 'show':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            store.visible[i] = 1;
+        }
+        return CONT;
+    case 'hide':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            store.visible[i] = 0;
+        }
+        return CONT;
+    case 'setSize':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            const s = toNum(evalExpr(ctx, op.size, i));
+            store.size[i] = s < 5 ? 5 : s;
+        }
+        return CONT;
+    case 'changeSize':
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            const s = store.size[i] + toNum(evalExpr(ctx, op.delta, i));
+            store.size[i] = s < 5 ? 5 : s;
+        }
+        return CONT;
+    case 'switchCostume': {
+        const costumes = store.sprite && store.sprite.costumes;
+        const count = costumes && costumes.length ? costumes.length : 1;
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            const raw = op.costumeIndex != null ? op.costumeIndex : Math.floor(toNum(evalExpr(ctx, op.costume, i))) - 1;
+            store.costume[i] = ((raw % count) + count) % count;
+        }
+        return CONT;
+    }
+    case 'nextCostume': {
+        const costumes = store.sprite && store.sprite.costumes;
+        const count = costumes && costumes.length ? costumes.length : 1;
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            store.costume[i] = ((store.costume[i] | 0) + 1) % count;
+        }
+        return CONT;
+    }
+    case 'setEffect':
+        if (op.effectIndex >= 0 && op.effectIndex < EFFECT_COUNT) {
+            const col = store.effects[op.effectIndex];
+            for (let i = 0; i < n; i++) {
+                if (!storesOk(ctx, i, mask)) continue;
+                col[i] = toNum(evalExpr(ctx, op.value, i));
+            }
+        }
+        return CONT;
+    case 'changeEffect':
+        if (op.effectIndex >= 0 && op.effectIndex < EFFECT_COUNT) {
+            const col = store.effects[op.effectIndex];
+            for (let i = 0; i < n; i++) {
+                if (!storesOk(ctx, i, mask)) continue;
+                col[i] += toNum(evalExpr(ctx, op.value, i));
+            }
+        }
+        return CONT;
+    case 'clearEffects':
+        for (let e = 0; e < EFFECT_COUNT; e++) {
+            const col = store.effects[e];
+            for (let i = 0; i < n; i++) {
+                if (!storesOk(ctx, i, mask)) continue;
+                col[i] = 0;
+            }
+        }
+        return CONT;
+    case 'broadcast': {
+        const msg = op.message && op.message.kind === 'const' ? String(op.message.value) : '';
+        if (msg && store.sprite) {
+            skenHats.stampBroadcast(ctx.runtime, store.sprite, msg);
+            if (ctx.runtime && ctx.runtime._skenBroadcastMailbox) {
+                ctx.runtime._skenBroadcastMailbox.push({message: msg, fromSprite: store.sprite});
+            }
+        }
+        return CONT;
+    }
+    case 'broadcastAndWait': {
+        const msg = op.message && op.message.kind === 'const' ? String(op.message.value) : '';
+        let anyWaiting = false;
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            if (store.broadcastWait[i] === 0 && msg && store.sprite) {
+                const count = skenHats.stampBroadcast(ctx.runtime, store.sprite, msg);
+                store.broadcastWait[i] = count > 0 ? 1 : 0;
+                if (count > 0) anyWaiting = true;
+            } else if (store.broadcastWait[i] > 0) {
+                store.broadcastWait[i]--;
+                if (store.broadcastWait[i] > 0) anyWaiting = true;
+            }
+        }
+        return anyWaiting ? YIELD : CONT;
+    }
+    case 'listAdd': {
+        if (!op.listId) return CONT;
+        const list = store.ensureNumericList(op.listId);
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            if (list.length >= list.data.length) {
+                const next = new Float64Array(list.data.length * 2);
+                next.set(list.data);
+                list.data = next;
+            }
+            list.data[list.length++] = toNum(evalExpr(ctx, op.item, i));
+        }
+        return CONT;
+    }
+    case 'listReplace': {
+        if (!op.listId) return CONT;
+        const list = store.ensureNumericList(op.listId);
+        for (let i = 0; i < n; i++) {
+            if (!storesOk(ctx, i, mask)) continue;
+            const idx = (Math.floor(toNum(evalExpr(ctx, op.index, i))) - 1) | 0;
+            if (idx >= 0 && idx < list.length) {
+                list.data[idx] = toNum(evalExpr(ctx, op.item, i));
+            }
+        }
+        return CONT;
+    }
+    case 'listDeleteAll': {
+        if (!op.listId) return CONT;
+        const list = store.ensureNumericList(op.listId);
+        list.length = 0;
+        return CONT;
+    }
     case 'setVar': {
         if (!op.local || !op.varId) return CONT;
         const col = store.ensureVar(op.varId);
@@ -312,10 +558,10 @@ const ensureWasm = hat => {
     return hat._skenWasm;
 };
 
-const tickWasm = (kernel, store, hat, live, dtSec) => {
+const tickWasm = (kernel, store, hat, live, dtSec, runtime) => {
     kernel.sync(store, hat, live);
     kernel.tick(hat.id | 0, live, dtSec);
-    kernel.syncOut(store, hat, live);
+    kernel.syncOut(store, hat, live, runtime);
     backend = 'wasm';
 };
 
@@ -343,7 +589,7 @@ const tick = (store, hat, n, dtSec, runtime) => {
 
     const wasm = ensureWasm(hat);
     if (wasm) {
-        tickWasm(wasm, store, hat, live, dtSec);
+        tickWasm(wasm, store, hat, live, dtSec, runtime);
         return;
     }
 

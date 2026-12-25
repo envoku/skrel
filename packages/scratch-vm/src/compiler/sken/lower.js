@@ -17,10 +17,31 @@ const KERNEL_STMT = {
     setX: true,
     setY: true,
     gotoXY: true,
+    pointInDirection: true,
+    turnRight: true,
+    turnLeft: true,
+    moveSteps: true,
+    setRotationStyle: true,
+    ifOnEdgeBounce: true,
+    glide: true,
+    show: true,
+    hide: true,
+    setSize: true,
+    changeSize: true,
+    switchCostume: true,
+    nextCostume: true,
+    setEffect: true,
+    changeEffect: true,
+    clearEffects: true,
+    broadcast: true,
+    broadcastAndWait: true,
     createClone: true,
     deleteClone: true,
     setVar: true,
-    changeVar: true
+    changeVar: true,
+    listAdd: true,
+    listReplace: true,
+    listDeleteAll: true
 };
 
 const KERNEL_EXPR = {
@@ -35,6 +56,9 @@ const KERNEL_EXPR = {
     var: true,
     x: true,
     y: true,
+    direction: true,
+    size: true,
+    costumeNumber: true,
     param: true,
     touching: true
 };
@@ -42,7 +66,7 @@ const KERNEL_EXPR = {
 const isSpriteLocalVar = (sprite, varId) => {
     if (!sprite || !varId) return false;
     const original = sprite.clones[0];
-    if (!original || original.isStage) return false;
+    if (!original) return false;
     const v = original.variables[varId];
     return Boolean(v) && !v.isCloud;
 };
@@ -75,6 +99,9 @@ const isKernelOp = op => {
     if (!op || op.kind === 'opaque' || !KERNEL_STMT[op.kind]) return false;
     if ((op.kind === 'setVar' || op.kind === 'changeVar') && !op.local) return false;
     if (op.kind === 'createClone' && (!op.option || op.option.kind !== 'const')) return false;
+    if ((op.kind === 'broadcast' || op.kind === 'broadcastAndWait') && (!op.message || op.message.kind !== 'const')) return false;
+    if (op.kind === 'listAdd' && (!op.item || !isKernelExpr(op.item))) return false;
+    if (op.kind === 'listReplace' && (!op.index || !isKernelExpr(op.index) || !op.item || !isKernelExpr(op.item))) return false;
     if (op.body && !isKernelOps(op.body)) return false;
     if (op.then && !isKernelOps(op.then)) return false;
     if (op.else && !isKernelOps(op.else)) return false;
@@ -84,6 +111,16 @@ const isKernelOp = op => {
     if (op.condition && !isKernelExpr(op.condition)) return false;
     if (op.x && !isKernelExpr(op.x)) return false;
     if (op.y && !isKernelExpr(op.y)) return false;
+    if (op.direction && !isKernelExpr(op.direction)) return false;
+    if (op.degrees && !isKernelExpr(op.degrees)) return false;
+    if (op.steps && !isKernelExpr(op.steps)) return false;
+    if (op.size && !isKernelExpr(op.size)) return false;
+    if (op.delta && !isKernelExpr(op.delta)) return false;
+    if (op.kind === 'switchCostume') {
+        if (!op.costume || !isKernelExpr(op.costume)) return false;
+        if (op.costume.kind === 'const' && typeof op.costume.value === 'string' && op.costumeIndex == null) return false;
+    }
+    if ((op.kind === 'setEffect' || op.kind === 'changeEffect') && op.effectIndex < 0) return false;
     if (op.option && op.option.kind && op.option.kind !== 'const' && !isKernelExpr(op.option)) return false;
     return true;
 };
@@ -119,6 +156,17 @@ const lowerStmt = (stmt, sprite, out) => {
     if (stmt.kind === 'setVar' || stmt.kind === 'changeVar') {
         op.local = isSpriteLocalVar(sprite, stmt.varId);
     }
+    if (stmt.kind === 'switchCostume' && stmt.costume && stmt.costume.kind === 'const' && typeof stmt.costume.value === 'string') {
+        const costumes = sprite && sprite.costumes;
+        if (costumes && costumes.length) {
+            const idx = costumes.findIndex(c => c && c.name === stmt.costume.value);
+            if (idx >= 0) op.costumeIndex = idx;
+        }
+    }
+    if (stmt.kind === 'setEffect' || stmt.kind === 'changeEffect') {
+        const EFFECT_NAMES = ['color', 'fisheye', 'whirl', 'pixelate', 'mosaic', 'brightness', 'ghost'];
+        op.effectIndex = EFFECT_NAMES.indexOf(String(stmt.effect || '').toLowerCase());
+    }
     out.push(op);
 };
 
@@ -127,9 +175,13 @@ const lowerHat = (blocks, topId, sprite) => {
     try {
         const ir = gen.generateScript(topId);
         const ops = lowerStmts(ir.body, sprite);
+        const top = blocks.getBlock(topId);
+        const broadcastName = (ir.hat === 'event_whenbroadcastreceived' && top && top.fields && top.fields.BROADCAST_OPTION) ?
+            String(top.fields.BROADCAST_OPTION.value || '') : null;
         return {
             topId,
             opcode: ir.hat,
+            broadcastName,
             ops,
             kernel: isKernelOps(ops),
             pc: 0

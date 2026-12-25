@@ -280,6 +280,70 @@ class IRGenerator {
                 x: this.expr(this.inputBlock(block, 'X'), TYPE_NUMBER),
                 y: this.expr(this.inputBlock(block, 'Y'), TYPE_NUMBER)
             };
+        case 'motion_pointindirection':
+            return {kind: 'pointInDirection', direction: this.expr(this.inputBlock(block, 'DIRECTION'), TYPE_NUMBER)};
+        case 'motion_turnright':
+            return {kind: 'turnRight', degrees: this.expr(this.inputBlock(block, 'DEGREES'), TYPE_NUMBER)};
+        case 'motion_turnleft':
+            return {kind: 'turnLeft', degrees: this.expr(this.inputBlock(block, 'DEGREES'), TYPE_NUMBER)};
+        case 'motion_movesteps':
+            return {kind: 'moveSteps', steps: this.expr(this.inputBlock(block, 'STEPS'), TYPE_NUMBER)};
+        case 'motion_setrotationstyle':
+            return {kind: 'setRotationStyle', style: String(fieldValue(block, 'STYLE') || 'all around')};
+        case 'motion_ifonedgebounce':
+            return {kind: 'ifOnEdgeBounce'};
+        case 'motion_glidesecstoxy':
+            return {
+                kind: 'glide',
+                duration: this.expr(this.inputBlock(block, 'SECS'), TYPE_NUMBER),
+                x: this.expr(this.inputBlock(block, 'X'), TYPE_NUMBER),
+                y: this.expr(this.inputBlock(block, 'Y'), TYPE_NUMBER)
+            };
+        case 'looks_show':
+            return {kind: 'show'};
+        case 'looks_hide':
+            return {kind: 'hide'};
+        case 'looks_setsizeto':
+            return {kind: 'setSize', size: this.expr(this.inputBlock(block, 'SIZE'), TYPE_NUMBER)};
+        case 'looks_changesizeby':
+            return {kind: 'changeSize', delta: this.expr(this.inputBlock(block, 'CHANGE'), TYPE_NUMBER)};
+        case 'looks_switchcostumeto': {
+            const cInput = this.inputBlock(block, 'COSTUME');
+            if (cInput && cInput.fields && cInput.fields.COSTUME) {
+                return {kind: 'switchCostume', costume: {kind: 'const', value: fieldValue(cInput, 'COSTUME'), valueType: TYPE_STRING}};
+            }
+            return {kind: 'switchCostume', costume: this.expr(cInput, TYPE_ANY)};
+        }
+        case 'looks_nextcostume':
+            return {kind: 'nextCostume'};
+        case 'looks_seteffectto':
+            return {
+                kind: 'setEffect',
+                effect: String(fieldValue(block, 'EFFECT') || '').toLowerCase(),
+                value: this.expr(this.inputBlock(block, 'VALUE'), TYPE_NUMBER)
+            };
+        case 'looks_changeeffectby':
+            return {
+                kind: 'changeEffect',
+                effect: String(fieldValue(block, 'EFFECT') || '').toLowerCase(),
+                value: this.expr(this.inputBlock(block, 'CHANGE'), TYPE_NUMBER)
+            };
+        case 'looks_cleargraphiceffects':
+            return {kind: 'clearEffects'};
+        case 'event_broadcast': {
+            const bInput = this.inputBlock(block, 'BROADCAST_INPUT');
+            const msg = bInput && bInput.fields && bInput.fields.BROADCAST_OPTION ?
+                {kind: 'const', value: String(fieldValue(bInput, 'BROADCAST_OPTION') || ''), valueType: TYPE_STRING} :
+                this.expr(bInput, TYPE_STRING);
+            return {kind: 'broadcast', message: msg};
+        }
+        case 'event_broadcastandwait': {
+            const bInput = this.inputBlock(block, 'BROADCAST_INPUT');
+            const msg = bInput && bInput.fields && bInput.fields.BROADCAST_OPTION ?
+                {kind: 'const', value: String(fieldValue(bInput, 'BROADCAST_OPTION') || ''), valueType: TYPE_STRING} :
+                this.expr(bInput, TYPE_STRING);
+            return {kind: 'broadcastAndWait', message: msg};
+        }
         default:
             return this.opaqueCommand(opcode);
         }
@@ -539,6 +603,15 @@ class IRGenerator {
             return {kind: 'x', valueType: TYPE_NUMBER};
         case 'motion_yposition':
             return {kind: 'y', valueType: TYPE_NUMBER};
+        case 'motion_direction':
+            return {kind: 'direction', valueType: TYPE_NUMBER};
+        case 'looks_size':
+            return {kind: 'size', valueType: TYPE_NUMBER};
+        case 'looks_costumenumbername':
+            if (String(fieldValue(block, 'NUMBER_NAME') || 'number').toLowerCase() === 'number') {
+                return {kind: 'costumeNumber', valueType: TYPE_NUMBER};
+            }
+            return this.opaqueExpr(opcode, hint);
         case 'sensing_touchingobject':
             return {
                 kind: 'touching',

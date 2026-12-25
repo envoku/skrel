@@ -38,7 +38,23 @@ const COMMANDS = {
     motion_turnright: true,
     motion_turnleft: true,
     motion_movesteps: true,
-    motion_setrotationstyle: true
+    motion_setrotationstyle: true,
+    motion_ifonedgebounce: true,
+    motion_glidesecstoxy: true,
+    looks_show: true,
+    looks_hide: true,
+    looks_setsizeto: true,
+    looks_changesizeby: true,
+    looks_switchcostumeto: true,
+    looks_nextcostume: true,
+    looks_seteffectto: true,
+    looks_changeeffectby: true,
+    looks_cleargraphiceffects: true,
+    event_broadcast: true,
+    event_broadcastandwait: true,
+    data_addtolist: true,
+    data_replaceitemoflist: true,
+    data_deletealloflist: true
 };
 
 const REPORTERS = {
@@ -67,6 +83,9 @@ const REPORTERS = {
     text: true,
     motion_xposition: true,
     motion_yposition: true,
+    motion_direction: true,
+    looks_size: true,
+    looks_costumenumbername: true,
     sensing_touchingobject: true
 };
 

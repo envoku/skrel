@@ -24,6 +24,7 @@ class SkenStore {
         this.capacity = INITIAL_CAPACITY;
         this.liveCount = 0;
         this.varColumns = Object.create(null);
+        this.listColumns = Object.create(null);
         this.hatActive = [];
         this._droppedDrawableIds = [];
         this.layerGroup = null;
@@ -43,9 +44,17 @@ class SkenStore {
             this.effects[i] = new Float64Array(cap);
         }
         this.waitRemaining = new Float64Array(cap);
+        this.broadcastWait = new Int32Array(cap);
+        this.glideActive = new Uint8Array(cap);
+        this.glideDuration = new Float64Array(cap);
+        this.glideStartX = new Float64Array(cap);
+        this.glideStartY = new Float64Array(cap);
+        this.glideTargetX = new Float64Array(cap);
+        this.glideTargetY = new Float64Array(cap);
         this.alive = new Uint8Array(cap);
         this.flags = new Uint32Array(cap);
         this.pcBounded = new Int32Array(cap);
+        this.rngSeed = new Uint32Array(cap);
         this.drawableId = new Int32Array(cap);
         this.drawableId.fill(-1);
     }
@@ -73,10 +82,18 @@ class SkenStore {
             rotationStyle: this.rotationStyle,
             effects: this.effects,
             waitRemaining: this.waitRemaining,
+            broadcastWait: this.broadcastWait,
+            glideActive: this.glideActive,
+            glideDuration: this.glideDuration,
+            glideStartX: this.glideStartX,
+            glideStartY: this.glideStartY,
+            glideTargetX: this.glideTargetX,
+            glideTargetY: this.glideTargetY,
             alive: this.alive,
             flags: this.flags,
             hatActive: this.hatActive,
             pcBounded: this.pcBounded,
+            rngSeed: this.rngSeed,
             drawableId: this.drawableId,
             varColumns: this.varColumns
         };
@@ -98,9 +115,17 @@ class SkenStore {
             this.effects[i].set(prev.effects[i]);
         }
         this.waitRemaining.set(prev.waitRemaining);
+        this.broadcastWait.set(prev.broadcastWait);
+        this.glideActive.set(prev.glideActive);
+        this.glideDuration.set(prev.glideDuration);
+        this.glideStartX.set(prev.glideStartX);
+        this.glideStartY.set(prev.glideStartY);
+        this.glideTargetX.set(prev.glideTargetX);
+        this.glideTargetY.set(prev.glideTargetY);
         this.alive.set(prev.alive);
         this.flags.set(prev.flags);
         this.pcBounded.set(prev.pcBounded);
+        this.rngSeed.set(prev.rngSeed);
         this.drawableId.set(prev.drawableId);
         this.varColumns = Object.create(null);
         for (const id in prev.varColumns) {
@@ -116,6 +141,16 @@ class SkenStore {
             this.varColumns[id] = new Float64Array(this.capacity);
         }
         return this.varColumns[id];
+    }
+
+    ensureNumericList (id, initialCapacity) {
+        if (!this.listColumns[id]) {
+            this.listColumns[id] = {
+                data: new Float64Array(initialCapacity || 64),
+                length: 0
+            };
+        }
+        return this.listColumns[id];
     }
 
     seedFromTarget (target, row) {
@@ -158,9 +193,17 @@ class SkenStore {
             this.effects[i][dst] = this.effects[i][src];
         }
         this.waitRemaining[dst] = 0;
+        this.broadcastWait[dst] = 0;
+        this.glideActive[dst] = 0;
+        this.glideDuration[dst] = 0;
+        this.glideStartX[dst] = 0;
+        this.glideStartY[dst] = 0;
+        this.glideTargetX[dst] = 0;
+        this.glideTargetY[dst] = 0;
         this.alive[dst] = 1;
         this.flags[dst] = 0;
         this.pcBounded[dst] = 0;
+        this.rngSeed[dst] = 0;
         this.drawableId[dst] = -1;
         for (let h = 0; h < this.hatActive.length; h++) {
             this.hatActive[h][dst] = 0;
@@ -188,9 +231,17 @@ class SkenStore {
             swap(this.effects[i]);
         }
         swap(this.waitRemaining);
+        swap(this.broadcastWait);
+        swap(this.glideActive);
+        swap(this.glideDuration);
+        swap(this.glideStartX);
+        swap(this.glideStartY);
+        swap(this.glideTargetX);
+        swap(this.glideTargetY);
         swap(this.alive);
         swap(this.flags);
         swap(this.pcBounded);
+        swap(this.rngSeed);
         swap(this.drawableId);
         for (let h = 0; h < this.hatActive.length; h++) {
             swap(this.hatActive[h]);
@@ -284,7 +335,11 @@ class SkenStore {
         }
         this.pcBounded[0] = 0;
         this.waitRemaining[0] = 0;
+        this.broadcastWait[0] = 0;
+        this.glideActive[0] = 0;
+        this.glideDuration[0] = 0;
         this.flags[0] = 0;
+        this.rngSeed[0] = 0;
         if (target) this.seedFromTarget(target, 0);
     }
 }

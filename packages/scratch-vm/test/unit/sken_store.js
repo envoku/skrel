@@ -140,9 +140,15 @@ test('facade on original reads and writes row 0; prototype untouched', t => {
     t.end();
 });
 
-test('stage has no store; green flag resets clone rows', t => {
+test('stage has 1-row store; green flag resets clone rows', t => {
     const world = h.createWorld();
-    t.equal(world.runtime.getSken(world.stage.sprite), null);
+    const stageStore = world.runtime.getSken(world.stage.sprite);
+    t.ok(stageStore);
+    t.equal(stageStore.isStage, true);
+    t.equal(stageStore.liveCount, 1);
+    world.runtime.enqueueSpawn(world.stage, '_myself_');
+    world.runtime.drainSpawnQueue();
+    t.equal(stageStore.liveCount, 1);
     const store = world.runtime.getSken(world.sprite);
     world.target.x = 15;
     world.runtime.enqueueSpawn(world.target, '_myself_');

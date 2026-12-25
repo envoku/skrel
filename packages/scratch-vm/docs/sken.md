@@ -3,8 +3,8 @@
 | Field | Value |
 |------|--------|
 | Author | envoku |
-| Date | 2026-12-24 |
-| Status | v1 shipped (PRs 1–4) |
+| Date | 2026-12-25 |
+| Status | v1 shipped (PRs 1–4); v1.1 whole-frame WASM kernel specified |
 | License | AGPL-3.0-only |
 | Scope | `packages/scratch-vm`; `packages/scratch-render` SoA upload |
 
@@ -75,17 +75,17 @@ Runtime._step
 
 Spawn enqueued this frame starts next kernel pass. `wait 1` is 60 frames at 60 Hz.
 
+v1.1: `_tickSken` is `module.tick(dtSec)` over every table in one memory. Spawn/kill rings replace the JS enqueue during the kernel; JS grow/compact/drawables run after `tick`.
+
 ### Kernel ISA
 
 `IRGenerator(blocks, sken/opcodes.js)` — unknown opcode → `{kind:'opaque'}`. jsgen still fail-closes on `compiler/opcodes.js`.
 
-Hats lower to `KernelOp[]` (`lower.js`). `if` is a per-row mask. `create clone` with a constant name / `_myself_` enqueues a row. Dynamic clone names and non-local vars are not kernel.
+Hats lower to `KernelOp[]` (`lower.js`). `if` is a per-row mask. Opaque / dynamic clone names / non-local vars / strings drop that hat to threads.
 
-**JS scan** (`tick.js`) runs: `forever`, `wait`, `if`, `repeat`, `while`, `repeatUntil`, `seq`, `changeX`/`Y`, `setX`/`Y`, `gotoXY`, `setVar`/`changeVar` (sprite-local), `createClone`, `deleteClone`, `stop this script`. Exprs: `const`, `x`, `y`, `var`, `binary`, `unary`, `mathop`, `compare`, `logic`, `not`, `random` (per-row LCG), `touching` (circle, JS only).
+**v1 kernel** (JS scan + partial wasm): `forever`, `wait`, `if`, `repeat`, `while`, `repeatUntil`, `seq`, `changeX`/`Y`, `setX`/`Y`, `gotoXY`, `setVar`/`changeVar` (sprite-local), `createClone`, `deleteClone`, `stop this script`. Exprs: `const`, `x`, `y`, `var`, `binary`, `unary`, `mathop`, `compare`, `logic`, `not`, `random` (per-row LCG), `touching` (circle, JS).
 
-**WASM** (`wasmgen.js`) when `WebAssembly.validate` of `f64.const 0; f64x2.splat` succeeds **and** `canEmit` is true: `change`/`set` X/Y, `gotoXY`, `forever`, `wait`, `if`, `seq`, `setVar`/`changeVar`; exprs `const`/`binary`/`var`/`x`/`y`/`compare`/`logic`/`not`. Export `memory` + `tick(hatId, n, dtSec)`, import `abort`. f64x2 pairs + scalar tail. Loops, clone, stop, random, unary, mathop, touching stay JS.
-
-Hand-written WASM AST → bytes. GHA (`.nvmrc` 24). No Binaryen. Do not compile WASM on the 7.8 GiB host.
+**v1.1 kernel** is the same IR, plus every numeric column already in the store, compiled to one WASM module for the whole stage. JS scan is SIMD-less fallback only. See [IR → WASM kernel](#ir--wasm-kernel).
 
 `getSkenStats().backend` is `wasm` after any wasm kernel this process, else `js-scan`.
 
@@ -93,11 +93,82 @@ Hand-written WASM AST → bytes. GHA (`.nvmrc` 24). No Binaryen. Do not compile 
 
 `RenderWebGL.updateDrawableBatch(ids, soa)` uploads pose/dir/scale/visible. Drain copies the original skin onto new clone drawables. Compact destroys dropped drawables.
 
-Default touching: circle, radius `0.5 * costumeDiagonal * size/100` (default diagonal 100), spatial hash cell 64. `_edge_`, `_mouse_`, named sprite table. Pixel silhouette stays an opt-in query.
+Default touching: circle, radius `0.5 * costumeDiagonal * size/100` (default diagonal 100), spatial hash cell 64. `_edge_`, `_mouse_`, named sprite table. v1.1 rebuilds that hash in WASM memory inside `tick`. Pixel silhouette stays an opt-in JS query.
 
 ### Hats
 
 `hats.js` intercepts `startHats` / `_pushThread`. Kernel hats stamp `hatActive` and skip `Thread`. Stage, stack-click, and monitors still use threads. `control_start_as_clone` stamps the new row at drain.
+
+---
+
+## IR → WASM kernel
+
+Other Scratch compilers lower IR to JS. sken lowers **the whole kernel** to one WASM module that ticks every table in one `tick(dtSec)`.
+
+jsgen stays for hats that are not kernel (strings, `ask`/`say`, monitors, stack-click, pen, audio, extensions, pixel silhouette). It is not a second numeric compiler. Per-script WASM is rejected: one module, one memory, all species.
+
+Hand-written WASM AST → bytes (`wasmgen.js`). GHA (`.nvmrc` 24). No Binaryen. Do not compile WASM on the 7.8 GiB host.
+
+### v1 (shipped) — too small
+
+Per-hat module, per-sprite memory. `canEmit` is a subset: `forever` / `wait` / `if` / `seq` / x/y/`gotoxy` / local vars. Loops, clone, stop, random, math, touching stay in `tick.js`. SIMD probe fail → JS scan that hat.
+
+That split is the conservative v1. v1.1 deletes it.
+
+### v1.1 ABI
+
+One instance for the project. Linear memory holds a sprite directory + every `SkenStore` (columns, `hatActive`, LCG, `pcBounded`, spawn/kill rings, circle hash). JS `sync` once per frame; `syncOut` copies dirty columns and live counts.
+
+```
+export  memory
+export  tick(dtSec)       // all kernel hats, all sprites, this vsync
+import  abort             // trap only
+```
+
+No other imports. Spawn, kill, broadcast, draw dirty are **rings in memory**. JS after `tick`: grow TypedArrays if a ring overflowed capacity, compact, materialize drawables, upload. Per-row host calls are forbidden; they serialize `f64x2`.
+
+Inner loop stays `f64x2` pairs + scalar tail. Numbers f64.
+
+`canEmit` of a kernel hat is true by construction. `tick.js` runs only when `WebAssembly.validate` of the SIMD probe fails. `hat._skenWasm` becomes the process module, not a per-hat cache.
+
+Stage is a 1-row table. Numeric stage hats use the same `tick`.
+
+### v1.1 emit — full kernel
+
+Everything v1 JS scan already runs, **plus** every numeric column already in the store:
+
+| IR | In WASM |
+|----|---------|
+| `repeat` / `while` / `repeatUntil` | `pcBounded`; cap `KERNEL_BUDGET_MS` / `TURBO_KERNEL_ITERS` |
+| `unary`, `mathop` | f64 / polyfill in the module |
+| `random` | per-row LCG column |
+| `stop this script` / `other scripts in sprite` | clear `hatActive` / mask |
+| `createClone` / `deleteClone` | write spawn/kill rings; bump `liveCount` in pre-grown capacity |
+| `touching` (circle, edge, mouse, named sprite) | hash in the same memory, rebuilt in `tick` |
+| `pointindirection`, `turn`, `movesteps`, `setrotationstyle`, bounce | `direction` / `x` / `y` |
+| glide | `waitRemaining` + target x/y lerp |
+| size, show/hide, effects, costume **index** | existing columns |
+| costume-by-name | constant-fold at `lower`; dynamic name is not kernel |
+| broadcast / `broadcastandwait` | stamp `hatActive` (same table now, mailbox for other sprites); wait is a counter column |
+| numeric procedures | wasm functions; string/args-of-unknown-type drop the hat |
+
+Packed homogeneous numeric lists are extra `Float64Array` columns, not JS arrays.
+
+Pixel collision, mixed-type lists, `ask`/`say`, pen, audio, extensions stay threads. They do not keep numeric hats on JS scan.
+
+### Compile grain
+
+Rebuild the module when kernel IR changes (block edit / load). One function per kernel hat, dispatcher in `tick`. Opaque anywhere in a hat → that hat is threads (jsgen / interpreter), never a mixed WASM+JS splice.
+
+Green flag / stop-all zeroes columns and re-seeds row 0; module stays.
+
+### GPU
+
+Same IR, same SoA. WGSL is another `tick` backend on the same memory layout, not a later research track. Ship CPU WASM first only because the emitter already exists; do not wait for a 10k proof to start the GPU layout.
+
+### Gates
+
+`sken_wasm.js`: full kernel hats, same Δ as a JS-scan oracle, including clone + circle touching on ≥1k rows. `compiler_500x.js` is leftover jsgen, not a gate.
 
 ---
 
@@ -147,25 +218,33 @@ Workflow: `.github/workflows/skrel-sken.yml` (tap those four after `@skrel/svg-r
 
 ---
 
-## Not in v1
+## Not in v1 (v1.1 takes these)
 
-These are in the opcode table or design and still opaque / unused:
+Shipped v1 left these on JS scan or opaque. v1.1 kernel owns them:
 
+- rest of wasm `canEmit` (loops, clone, stop, random, math, touching)
+- one module / one memory / `tick(dtSec)`
+- stage as 1-row table
 - `pointindirection`, `turn`, `movesteps`, `setrotationstyle`, glide, bounce
-- looks (size, costume, effects, show/hide)
-- broadcast / `broadcastandwait` as kernel stamps
-- procedures
-- `PAUSE_IO` residue stepper (`ask`/`say`); the flag exists, no UI stepper yet
-- packed lists, costume-by-name, GPU/WGSL
+- looks columns (size, costume index, effects, show/hide)
+- broadcast / `broadcastandwait` stamps
+- numeric procedures
+- packed numeric lists
+- circle hash in wasm memory
+- WGSL backend on the same layout
+
+Still threads, not kernel:
+
+- `PAUSE_IO` stepper (`ask`/`say`); flag exists
+- pixel silhouette, mixed lists, pen, audio, extensions
 - live `kernelNs` / overlay (`?sken=1`)
 
 ---
 
 ## Open questions
 
-1. Packed homogeneous lists in v1.1.
-2. Costume-by-name in-kernel (constant names at analysis).
-3. When to turn GPU compute on the same SoA (after CPU 10k is real).
+1. Spawn-ring overflow: grow JS arrays mid-frame and re-enter `tick`, or cap and drop. Prefer grow + one re-enter.
+2. Shared heap vs copied columns for GPU: same bytes, or a second upload. Prefer same bytes.
 
 ---
 
@@ -181,6 +260,12 @@ These are in the opcode table or design and still opaque / unused:
 | Collision | circle; pixel is a query |
 | `ask`/`say` | pause that row (flag; stepper later) |
 | Numbers | f64 / `f64x2` |
+| IR → code | one WASM module, `tick(dtSec)`, all species |
+| WASM grain | kernel hat = wasm function; opaque hat = threads |
+| JS scan | SIMD-less fallback only |
+| Clone / broadcast / touching | rings + hash in the same memory; no per-row import |
+| Stage | 1-row table |
+| GPU | same SoA / IR, second backend |
 | Cap | global 32768 |
 | `runtime.sken` | on; flag off is A/B |
 
