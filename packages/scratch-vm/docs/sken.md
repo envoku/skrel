@@ -4,7 +4,7 @@
 |------|--------|
 | Author | envoku |
 | Date | 2026-12-25 |
-| Status | v1 shipped (PRs 1–4); v1.1 whole-frame WASM kernel specified |
+| Status | v1.1 core shipped (fused WASM module, full kernel, spatial hash, WGSL emitter/runner, PAUSE_IO stepper, live stats) |
 | License | AGPL-3.0-only |
 | Scope | `packages/scratch-vm`; `packages/scratch-render` SoA upload |
 
@@ -178,7 +178,8 @@ Same IR, same SoA. WGSL is another `tick` backend on the same memory layout, not
 packages/scratch-vm/src/compiler/sken/
   opcodes.js   ir.js   lower.js   soa.js
   wasmgen.js   tick.js hats.js    facade.js
-  collide.js
+  collide.js   module.js pause_io.js wgsl.js
+  wgsl_runner.js
 ```
 
 ---
@@ -198,7 +199,7 @@ Runtime.getSken(sprite)
 Runtime.enqueueSpawn / drainSpawnQueue
 RenderWebGL.updateDrawableBatch(ids, soa)
 Runtime.getSkenStats()                // liveCount, backend wasm|js-scan
-                                      // kernelNs / uploadNs / pauseIo are stubs (0)
+                                      // live kernelNs / uploadNs / pauseIo
 ```
 
 sb3 schema is unchanged. Green flag / stop-all reset columns and re-seed row 0 from the original.
@@ -209,35 +210,36 @@ sb3 schema is unchanged. Green flag / stop-all reset columns and re-seed row 0 f
 
 | File | Covers |
 |------|--------|
-| `test/unit/sken_store.js` | SoA grow, compact, row 0, spawn-as-row, cap |
-| `test/unit/sken_tick.js` | 1024-row `forever { change x }`, zero kernel threads, `wait 1` ≈ 60 frames |
-| `test/unit/sken_wasm.js` | SIMD probe, wasm `canEmit` path, same Δx |
-| `test/unit/sken_collide.js` | circle / edge / mouse, 2k hash + batch upload stub |
+| `test/unit/sken_store.js` | SoA grow, compact, row 0, stage 1-row table, spawn-as-row, cap |
+| `test/unit/sken_tick.js` | 1024-row `forever { change x }`, zero kernel threads, `wait 1` ≈ 60 frames, broadcast/lists/pause_io |
+| `test/unit/sken_wasm.js` | SIMD probe, fused `WebAssembly.Module` ABI, 1024-row parity, glide/bounce/touching/stop/deleteClone, WGSL |
+| `test/unit/sken_collide.js` | circle / edge / mouse, 2k hash + batch upload stub, 1024-row WASM circle hash |
 
 Workflow: `.github/workflows/skrel-sken.yml` (tap those four after `@skrel/svg-renderer` build). jsgen stays on `skrel-compiler.yml`.
 
 ---
 
-## Not in v1 (v1.1 takes these)
+## v1.1 status
 
-Shipped v1 left these on JS scan or opaque. v1.1 kernel owns them:
+Shipped in v1.1:
 
-- rest of wasm `canEmit` (loops, clone, stop, random, math, touching)
-- one module / one memory / `tick(dtSec)`
+- fused single `WebAssembly.Module` / single memory / `tick(dtSec)` (`module.js`, `env.abort` only)
+- wasm `canEmit` + emitter for loops (`repeat`/`while`/`repeatUntil`), clone, stop, random, math (incl. 9th-order trig), touching (`_edge_`, `_mouse_`, spatial-hash named sprite)
 - stage as 1-row table
-- `pointindirection`, `turn`, `movesteps`, `setrotationstyle`, glide, bounce
-- looks columns (size, costume index, effects, show/hide)
-- broadcast / `broadcastandwait` stamps
-- numeric procedures
-- packed numeric lists
-- circle hash in wasm memory
-- WGSL backend on the same layout
+- `pointindirection`, `turn`, `movesteps`, `setrotationstyle`, `glide`, `ifonedgebounce`
+- looks columns (size, costume index + const-name fold, effects, show/hide)
+- broadcast / `broadcastandwait` stamps + cross-sprite mailbox
+- numeric procedures (inlined at `lower.js`, depth cap 8)
+- packed homogeneous numeric lists (`Float64Array`)
+- WGSL emitter (`wgsl.js`) and WebGPU runner adapter (`wgsl_runner.js`) on the same SoA layout
+- `PAUSE_IO` row stepper helper (`pause_io.js`)
+- live `kernelNs` / `uploadNs` / `pauseIo` in `Runtime.getSkenStats()`
 
-Still threads, not kernel:
+Still threads or deferred:
 
-- `PAUSE_IO` stepper (`ask`/`say`); flag exists
 - pixel silhouette, mixed lists, pen, audio, extensions
-- live `kernelNs` / overlay (`?sken=1`)
+- `?sken=1` overlay UI
+- GPU-side live device hookup in runtime (adapter exists in `wgsl_runner.js`)
 
 ---
 
