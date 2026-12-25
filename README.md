@@ -4,7 +4,7 @@ Block editor based on the [Scratch editor](https://github.com/scratchfoundation/
 
 Compatible with Scratch 3 project files (`.sb3`). The product VM is sken v1.1 (SoA + single fused WASM SIMD module, spatial-hash circle collision, stage 1-row table, WGSL emitter/runner, live stats); see [`packages/scratch-vm/docs/sken.md`](packages/scratch-vm/docs/sken.md). The leftover JS compiler is in [`packages/scratch-vm/docs/compiler.md`](packages/scratch-vm/docs/compiler.md).
 
-Editor: [https://envoku.github.io/skrel/](https://envoku.github.io/skrel/)
+Editor: [https://skrel.webide.site/](https://skrel.webide.site/) (Cloudflare Workers) / [https://envoku.github.io/skrel/](https://envoku.github.io/skrel/) (GitHub Pages)
 
 ```sh
 git clone --depth 1 --single-branch --branch main https://github.com/envoku/skrel.git

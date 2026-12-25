@@ -1,0 +1,11 @@
+name = "skrel"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+routes = [
+  { pattern = "skrel.webide.site", custom_domain = true }
+]
+
+[assets]
+directory = "packages/scratch-gui/build"
+not_found_handling = "single-page-application"
