@@ -44,6 +44,7 @@ npm workspaces under `packages/`, published as `@skrel/*`:
 
 - [Getting started](docs/getting-started.md)
 - [Architecture](docs/architecture.md)
+- [Evolution](docs/evolution.md)
 - [sken (VM spec)](packages/scratch-vm/docs/sken.md)
 - [Contributing](CONTRIBUTING.md)
 - [Release](Release.md)

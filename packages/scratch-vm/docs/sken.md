@@ -14,6 +14,8 @@ Scratch 3 blocks / `.sb3` are syntax. Opcode names, hat shapes, clone/broadcast/
 
 The leftover JS compiler (`compiler.md`) is for the stage and residue I/O. `compiler_500x.js` is a V8 microbench, not a sken gate.
 
+After v1.1 the machine generalizes: opcode table as frontend, columns as schema, backends as emitters over the same bytes. [docs/evolution.md](../../../docs/evolution.md).
+
 ---
 
 ## First principle
@@ -275,6 +277,8 @@ Still threads or deferred:
 
 ## References
 
+- `docs/evolution.md` — generalize / expand the kernel
+- `docs/architecture.md`
 - `packages/scratch-vm/docs/compiler.md`
 - `packages/scratch-vm/src/compiler/sken/`
 - `packages/scratch-vm/src/compiler/{opcodes,irgen,jsgen,compile,execute}.js`

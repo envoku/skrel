@@ -38,4 +38,4 @@ Root `npm test` runs every workspace. Prefer the package or workflow that covers
 | `packages/scratch-blocks` | Blocks |
 | `packages/scratch-paint` | Paint |
 | `packages/scratch-render` | Stage |
-| `docs/` | Project documentation |
+| `docs/` | Architecture and evolution |
