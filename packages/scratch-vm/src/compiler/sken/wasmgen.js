@@ -4,9 +4,10 @@
  */
 const {STAGE_X, STAGE_Y, TURBO_KERNEL_ITERS} = require('./ir');
 const {FLAG_PAUSE_IO} = require('./soa');
+const collide = require('./collide');
 
 const PAGE = 65536;
-const DATA = 256;
+const DATA = 384;
 const H = {
     PC: 0,
     X: 4,
@@ -27,7 +28,16 @@ const H = {
     SPAWN_RING: 64,
     SPAWN_CAP: 68,
     EFF: 72, // 7 * 4 = 28 bytes (72..99)
-    MASK: 100
+    GLIDE_ACTIVE: 100,
+    GLIDE_DUR: 104,
+    GLIDE_SX: 108,
+    GLIDE_SY: 112,
+    GLIDE_TX: 116,
+    GLIDE_TY: 120,
+    RADIUS_FACTOR: 124, // ptr to f64 scalar (0.5 * diag / 100)
+    MOUSE_X: 128,       // ptr to f64 scalar
+    MOUSE_Y: 132,       // ptr to f64 scalar
+    MASK: 136
 };
 
 const P_N = 1;
@@ -70,6 +80,8 @@ const WASM_STMT = {
     turnLeft: true,
     moveSteps: true,
     setRotationStyle: true,
+    ifOnEdgeBounce: true,
+    glide: true,
     show: true,
     hide: true,
     setSize: true,
@@ -99,7 +111,8 @@ const WASM_EXPR = {
     compare: true,
     logic: true,
     not: true,
-    random: true
+    random: true,
+    touching: true
 };
 const WASM_MATHOP = {
     abs: true,
@@ -745,6 +758,11 @@ const canEmitExpr = node => {
     if (node.kind === 'binary' && !BIN_OPS[node.op]) return false;
     if (node.kind === 'mathop' && !WASM_MATHOP[node.operator]) return false;
     if (node.kind === 'var' && !node.varId) return false;
+    if (node.kind === 'touching') {
+        const obj = node.object;
+        if (!obj || obj.kind !== 'const') return false;
+        if (obj.value !== '_edge_' && obj.value !== '_mouse_') return false;
+    }
     if (node.left && !canEmitExpr(node.left)) return false;
     if (node.right && !canEmitExpr(node.right)) return false;
     if (node.from && !canEmitExpr(node.from)) return false;
@@ -853,6 +871,14 @@ const computeLayout = (cap, nVars, nMasks) => {
     const x = o; o += cap * 8;
     const y = o; o += cap * 8;
     const wait = o; o += cap * 8;
+    const glideDur = o; o += cap * 8;
+    const glideSX = o; o += cap * 8;
+    const glideSY = o; o += cap * 8;
+    const glideTX = o; o += cap * 8;
+    const glideTY = o; o += cap * 8;
+    const radiusFactor = o; o += 8;
+    const mouseX = o; o += 8;
+    const mouseY = o; o += 8;
     const dir = o; o += cap * 8;
     const size = o; o += cap * 8;
     const effects = [];
@@ -871,6 +897,7 @@ const computeLayout = (cap, nVars, nMasks) => {
     const pcBound = o; o += cap * 4;
     const rng = o; o += cap * 4;
     const spawnRing = o; o += cap * 4;
+    const glideActive = o; o += cap;
     const vis = o; o += cap;
     const rot = o; o += cap;
     const alive = o; o += cap;
@@ -880,7 +907,7 @@ const computeLayout = (cap, nVars, nMasks) => {
         masks.push(o);
         o += cap;
     }
-    return {byteSize: o, x, y, wait, dir, size, effects, vars, flags, costume, pcBound, rng, spawnRing, vis, rot, alive, hat, masks};
+    return {byteSize: o, x, y, wait, glideDur, glideSX, glideSY, glideTX, glideTY, radiusFactor, mouseX, mouseY, dir, size, effects, vars, flags, costume, pcBound, rng, spawnRing, glideActive, vis, rot, alive, hat, masks};
 };
 
 class Gen extends W {
@@ -1015,6 +1042,70 @@ class Gen extends W {
             default: break;
             }
             return;
+        case 'touching': {
+            const kind = node.object && node.object.value;
+            const emitTouchScalar = () => {
+                // Hidden rows never touch
+                this.loadU8(H.VIS, L_I);
+                this.ify(0x7c);
+                // L_S1 = radius = size[i] * radiusFactor
+                this.loadCol(H.SIZE);
+                this.i32c(H.RADIUS_FACTOR);
+                this.i32load();
+                this.f64load();
+                this.f64mul();
+                this.set(L_S1);
+                if (kind === '_edge_') {
+                    this.loadCol(H.X);
+                    this.f64abs();
+                    this.get(L_S1);
+                    this.f64add();
+                    this.f64c(STAGE_X);
+                    this.f64gt();
+                    this.loadCol(H.Y);
+                    this.f64abs();
+                    this.get(L_S1);
+                    this.f64add();
+                    this.f64c(STAGE_Y);
+                    this.f64gt();
+                    this.u8(0x72); // i32.or
+                } else {
+                    // _mouse_: dx*dx + dy*dy <= r*r
+                    this.loadCol(H.X);
+                    this.i32c(H.MOUSE_X);
+                    this.i32load();
+                    this.f64load();
+                    this.f64sub();
+                    this.tee(L_S2);
+                    this.get(L_S2);
+                    this.f64mul();
+                    this.loadCol(H.Y);
+                    this.i32c(H.MOUSE_Y);
+                    this.i32load();
+                    this.f64load();
+                    this.f64sub();
+                    this.tee(L_S2);
+                    this.get(L_S2);
+                    this.f64mul();
+                    this.f64add();
+                    this.get(L_S1);
+                    this.get(L_S1);
+                    this.f64mul();
+                    this.f64le();
+                }
+                this.ify(0x7c);
+                this.f64c(1);
+                this.else0();
+                this.f64c(0);
+                this.end();
+                this.else0();
+                this.f64c(0);
+                this.end();
+            };
+            emitTouchScalar();
+            if (simd) this.splatF64();
+            return;
+        }
         case 'random': {
             const emitOneRng = idxLocal => {
                 this.addrI32(H.RNG, idxLocal);
@@ -1419,6 +1510,234 @@ class Gen extends W {
             this.set(L_I);
             this.br(0);
             this.end();
+            this.end();
+            return;
+        case 'ifOnEdgeBounce':
+            // Simple edge reflection on x/y bounds with radius = size * radiusFactor
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            // L_S1 = radius = size[i] * radiusFactor
+            this.loadCol(H.SIZE);
+            this.i32c(H.RADIUS_FACTOR);
+            this.i32load();
+            this.f64load();
+            this.f64mul();
+            this.set(L_S1);
+            // X edge check
+            this.loadCol(H.X);
+            this.get(L_S1);
+            this.f64sub();
+            this.f64c(-STAGE_X);
+            this.f64lt();
+            this.if0();
+            this.addrF64(H.X, L_I);
+            this.f64c(-STAGE_X);
+            this.get(L_S1);
+            this.f64add();
+            this.f64store();
+            this.addrF64(H.DIR, L_I);
+            this.loadCol(H.DIR);
+            this.f64c(-1);
+            this.f64mul();
+            this.f64store();
+            this.else0();
+            this.loadCol(H.X);
+            this.get(L_S1);
+            this.f64add();
+            this.f64c(STAGE_X);
+            this.f64gt();
+            this.if0();
+            this.addrF64(H.X, L_I);
+            this.f64c(STAGE_X);
+            this.get(L_S1);
+            this.f64sub();
+            this.f64store();
+            this.addrF64(H.DIR, L_I);
+            this.loadCol(H.DIR);
+            this.f64c(-1);
+            this.f64mul();
+            this.f64store();
+            this.end();
+            this.end();
+            // Y edge check
+            this.loadCol(H.Y);
+            this.get(L_S1);
+            this.f64sub();
+            this.f64c(-STAGE_Y);
+            this.f64lt();
+            this.if0();
+            this.addrF64(H.Y, L_I);
+            this.f64c(-STAGE_Y);
+            this.get(L_S1);
+            this.f64add();
+            this.f64store();
+            this.addrF64(H.DIR, L_I);
+            this.f64c(180);
+            this.loadCol(H.DIR);
+            this.f64sub();
+            this.f64store();
+            this.else0();
+            this.loadCol(H.Y);
+            this.get(L_S1);
+            this.f64add();
+            this.f64c(STAGE_Y);
+            this.f64gt();
+            this.if0();
+            this.addrF64(H.Y, L_I);
+            this.f64c(STAGE_Y);
+            this.get(L_S1);
+            this.f64sub();
+            this.f64store();
+            this.addrF64(H.DIR, L_I);
+            this.f64c(180);
+            this.loadCol(H.DIR);
+            this.f64sub();
+            this.f64store();
+            this.end();
+            this.end();
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            return;
+        case 'glide':
+            this.i32c(0);
+            this.set(L_STILL);
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.loadU8(H.GLIDE_ACTIVE, L_I);
+            this.i32eqz();
+            this.if0();
+            // Init glide state
+            this.expr(op.duration, false);
+            this.set(L_S1);
+            this.get(L_S1);
+            this.f64c(0);
+            this.f64gt();
+            this.if0();
+            this.i32c(1);
+            this.set(L_TMP);
+            this.storeU8(H.GLIDE_ACTIVE, L_I);
+            this.addrF64(H.GLIDE_DUR, L_I);
+            this.get(L_S1);
+            this.f64store();
+            this.addrF64(H.WAIT, L_I);
+            this.get(L_S1);
+            this.f64store();
+            this.addrF64(H.GLIDE_SX, L_I);
+            this.loadCol(H.X);
+            this.f64store();
+            this.addrF64(H.GLIDE_SY, L_I);
+            this.loadCol(H.Y);
+            this.f64store();
+            this.addrF64(H.GLIDE_TX, L_I);
+            this.expr(op.x, false);
+            this.clampX();
+            this.f64store();
+            this.addrF64(H.GLIDE_TY, L_I);
+            this.expr(op.y, false);
+            this.clampY();
+            this.f64store();
+            this.else0();
+            this.addrF64(H.X, L_I);
+            this.expr(op.x, false);
+            this.clampX();
+            this.f64store();
+            this.addrF64(H.Y, L_I);
+            this.expr(op.y, false);
+            this.clampY();
+            this.f64store();
+            this.end();
+            this.end();
+            // Step active glide
+            this.loadU8(H.GLIDE_ACTIVE, L_I);
+            this.if0();
+            this.loadCol(H.WAIT);
+            this.get(P_DT);
+            this.f64sub();
+            this.tee(L_S1); // rem
+            this.f64c(0);
+            this.f64le();
+            this.if0();
+            this.addrF64(H.X, L_I);
+            this.loadCol(H.GLIDE_TX);
+            this.f64store();
+            this.addrF64(H.Y, L_I);
+            this.loadCol(H.GLIDE_TY);
+            this.f64store();
+            this.addrF64(H.WAIT, L_I);
+            this.f64c(0);
+            this.f64store();
+            this.i32c(0);
+            this.set(L_TMP);
+            this.storeU8(H.GLIDE_ACTIVE, L_I);
+            this.else0();
+            this.addrF64(H.WAIT, L_I);
+            this.get(L_S1);
+            this.f64store();
+            // t = 1 - rem / dur
+            this.f64c(1);
+            this.get(L_S1);
+            this.loadCol(H.GLIDE_DUR);
+            this.f64div();
+            this.f64sub();
+            this.set(L_S2);
+            // x = sx + (tx - sx) * t
+            this.addrF64(H.X, L_I);
+            this.loadCol(H.GLIDE_SX);
+            this.loadCol(H.GLIDE_TX);
+            this.loadCol(H.GLIDE_SX);
+            this.f64sub();
+            this.get(L_S2);
+            this.f64mul();
+            this.f64add();
+            this.f64store();
+            // y = sy + (ty - sy) * t
+            this.addrF64(H.Y, L_I);
+            this.loadCol(H.GLIDE_SY);
+            this.loadCol(H.GLIDE_TY);
+            this.loadCol(H.GLIDE_SY);
+            this.f64sub();
+            this.get(L_S2);
+            this.f64mul();
+            this.f64add();
+            this.f64store();
+            this.i32c(1);
+            this.set(L_STILL);
+            this.end();
+            this.end();
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+            this.get(L_STILL);
+            this.if0();
+            this.i32c(1);
+            this.set(L_YIELDED);
             this.end();
             return;
         case 'setRotationStyle': {
@@ -2116,7 +2435,7 @@ const createKernel = ops => {
         nMasks,
         memory,
         tick,
-        sync (store, hat, n) {
+        sync (store, hat, n, runtime) {
             const cap = store.capacity;
             const layout = computeLayout(cap, varIds.length, nMasks);
             ensurePages(memory, layout.byteSize);
@@ -2137,6 +2456,20 @@ const createKernel = ops => {
             i32[H.PCBOUND >> 2] = layout.pcBound;
             i32[H.RNG >> 2] = layout.rng;
             const costumes = store.sprite && store.sprite.costumes;
+            i32[H.GLIDE_ACTIVE >> 2] = layout.glideActive;
+            i32[H.GLIDE_DUR >> 2] = layout.glideDur;
+            i32[H.GLIDE_SX >> 2] = layout.glideSX;
+            i32[H.GLIDE_SY >> 2] = layout.glideSY;
+            i32[H.GLIDE_TX >> 2] = layout.glideTX;
+            i32[H.GLIDE_TY >> 2] = layout.glideTY;
+            i32[H.RADIUS_FACTOR >> 2] = layout.radiusFactor;
+            i32[H.MOUSE_X >> 2] = layout.mouseX;
+            i32[H.MOUSE_Y >> 2] = layout.mouseY;
+            const diag = collide.costumeDiagonal(store, 0) || collide.DEFAULT_DIAGONAL;
+            new Float64Array(buf, layout.radiusFactor, 1)[0] = 0.5 * diag / 100;
+            const mxy = collide.mouseXY(runtime);
+            new Float64Array(buf, layout.mouseX, 1)[0] = mxy.x;
+            new Float64Array(buf, layout.mouseY, 1)[0] = mxy.y;
             i32[H.COSTUME_COUNT >> 2] = costumes && costumes.length ? costumes.length : 1;
             i32[H.SPAWN_COUNT >> 2] = 0;
             i32[H.SPAWN_RING >> 2] = layout.spawnRing;
@@ -2149,6 +2482,12 @@ const createKernel = ops => {
             copyF64(buf, layout.x, store.x, n);
             copyF64(buf, layout.y, store.y, n);
             copyF64(buf, layout.wait, store.waitRemaining, n);
+            copyF64(buf, layout.glideDur, store.glideDuration, n);
+            copyF64(buf, layout.glideSX, store.glideStartX, n);
+            copyF64(buf, layout.glideSY, store.glideStartY, n);
+            copyF64(buf, layout.glideTX, store.glideTargetX, n);
+            copyF64(buf, layout.glideTY, store.glideTargetY, n);
+            copyU8(buf, layout.glideActive, store.glideActive, n);
             copyF64(buf, layout.dir, store.direction, n);
             copyF64(buf, layout.size, store.size, n);
             for (let e = 0; e < 7; e++) copyF64(buf, layout.effects[e], store.effects[e], n);
@@ -2174,6 +2513,12 @@ const createKernel = ops => {
             store.x.set(new Float64Array(buf, layout.x, n));
             store.y.set(new Float64Array(buf, layout.y, n));
             store.waitRemaining.set(new Float64Array(buf, layout.wait, n));
+            store.glideDuration.set(new Float64Array(buf, layout.glideDur, n));
+            store.glideStartX.set(new Float64Array(buf, layout.glideSX, n));
+            store.glideStartY.set(new Float64Array(buf, layout.glideSY, n));
+            store.glideTargetX.set(new Float64Array(buf, layout.glideTX, n));
+            store.glideTargetY.set(new Float64Array(buf, layout.glideTY, n));
+            store.glideActive.set(new Uint8Array(buf, layout.glideActive, n));
             store.direction.set(new Float64Array(buf, layout.dir, n));
             store.size.set(new Float64Array(buf, layout.size, n));
             for (let e = 0; e < 7; e++) {

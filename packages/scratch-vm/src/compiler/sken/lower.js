@@ -125,34 +125,92 @@ const isKernelOp = op => {
     return true;
 };
 
-const lowerStmts = (stmts, sprite) => {
+const substExpr = (node, paramMap) => {
+    if (!node || typeof node !== 'object') return node;
+    if (node.kind === 'param') {
+        const key = node.name != null ? node.name : node.index;
+        return Object.prototype.hasOwnProperty.call(paramMap, key) ? paramMap[key] : node;
+    }
+    const out = Object.assign({}, node);
+    if (node.left) out.left = substExpr(node.left, paramMap);
+    if (node.right) out.right = substExpr(node.right, paramMap);
+    if (node.value && typeof node.value === 'object' && node.value.kind) out.value = substExpr(node.value, paramMap);
+    if (node.from) out.from = substExpr(node.from, paramMap);
+    if (node.to) out.to = substExpr(node.to, paramMap);
+    if (node.object && typeof node.object === 'object' && node.object.kind) out.object = substExpr(node.object, paramMap);
+    return out;
+};
+
+const substStmt = (stmt, paramMap) => {
+    if (!stmt || typeof stmt !== 'object') return stmt;
+    const out = Object.assign({}, stmt);
+    if (stmt.value && typeof stmt.value === 'object' && stmt.value.kind) out.value = substExpr(stmt.value, paramMap);
+    if (stmt.times) out.times = substExpr(stmt.times, paramMap);
+    if (stmt.duration) out.duration = substExpr(stmt.duration, paramMap);
+    if (stmt.condition) out.condition = substExpr(stmt.condition, paramMap);
+    if (stmt.x) out.x = substExpr(stmt.x, paramMap);
+    if (stmt.y) out.y = substExpr(stmt.y, paramMap);
+    if (stmt.direction) out.direction = substExpr(stmt.direction, paramMap);
+    if (stmt.degrees) out.degrees = substExpr(stmt.degrees, paramMap);
+    if (stmt.steps) out.steps = substExpr(stmt.steps, paramMap);
+    if (stmt.size) out.size = substExpr(stmt.size, paramMap);
+    if (stmt.delta) out.delta = substExpr(stmt.delta, paramMap);
+    if (stmt.costume && typeof stmt.costume === 'object' && stmt.costume.kind) out.costume = substExpr(stmt.costume, paramMap);
+    if (stmt.item && typeof stmt.item === 'object' && stmt.item.kind) out.item = substExpr(stmt.item, paramMap);
+    if (stmt.index && typeof stmt.index === 'object' && stmt.index.kind) out.index = substExpr(stmt.index, paramMap);
+    if (stmt.args) out.args = stmt.args.map(a => substExpr(a, paramMap));
+    if (stmt.body) out.body = stmt.body.map(s => substStmt(s, paramMap));
+    if (stmt.then) out.then = stmt.then.map(s => substStmt(s, paramMap));
+    if (stmt.else) out.else = stmt.else.map(s => substStmt(s, paramMap));
+    return out;
+};
+
+const lowerStmts = (stmts, sprite, procedures, depth) => {
     if (!stmts) return [];
     const out = [];
     for (let i = 0; i < stmts.length; i++) {
-        lowerStmt(stmts[i], sprite, out);
+        lowerStmt(stmts[i], sprite, out, procedures, depth || 0);
     }
     return out;
 };
 
-const lowerStmt = (stmt, sprite, out) => {
+const lowerStmt = (stmt, sprite, out, procedures, depth) => {
     if (!stmt) return;
+    if (stmt.kind === 'call') {
+        const proc = procedures && procedures[stmt.proccode];
+        const args = stmt.args || [];
+        if (!proc || !proc.body || (depth | 0) > 8 || args.some(a => !isKernelExpr(a))) {
+            out.push({kind: 'opaque', opcode: 'procedures_call'});
+            return;
+        }
+        const paramMap = Object.create(null);
+        const params = proc.params || [];
+        for (let p = 0; p < params.length; p++) {
+            const val = args[p] || {kind: 'const', value: 0, valueType: 'number'};
+            paramMap[params[p]] = val;
+            paramMap[p] = val;
+        }
+        const substituted = proc.body.map(s => substStmt(s, paramMap));
+        lowerStmts(substituted, sprite, procedures, (depth | 0) + 1).forEach(op => out.push(op));
+        return;
+    }
     if (stmt.kind === 'seq') {
-        lowerStmts(stmt.body, sprite).forEach(op => out.push(op));
+        lowerStmts(stmt.body, sprite, procedures, depth).forEach(op => out.push(op));
         return;
     }
     if (stmt.kind === 'forever') {
         const start = out.length;
         out.push({kind: 'foreverStart', end: start});
-        const body = lowerStmts(stmt.body, sprite);
+        const body = lowerStmts(stmt.body, sprite, procedures, depth);
         for (let i = 0; i < body.length; i++) out.push(body[i]);
         out.push({kind: 'foreverEnd', start});
         out[start].end = out.length;
         return;
     }
     const op = Object.assign({}, stmt);
-    if (stmt.body) op.body = lowerStmts(stmt.body, sprite);
-    if (stmt.then) op.then = lowerStmts(stmt.then, sprite);
-    if (stmt.else) op.else = lowerStmts(stmt.else, sprite);
+    if (stmt.body) op.body = lowerStmts(stmt.body, sprite, procedures, depth);
+    if (stmt.then) op.then = lowerStmts(stmt.then, sprite, procedures, depth);
+    if (stmt.else) op.else = lowerStmts(stmt.else, sprite, procedures, depth);
     if (stmt.kind === 'setVar' || stmt.kind === 'changeVar') {
         op.local = isSpriteLocalVar(sprite, stmt.varId);
     }
@@ -174,7 +232,7 @@ const lowerHat = (blocks, topId, sprite) => {
     const gen = new IRGenerator(blocks, skenOpcodes);
     try {
         const ir = gen.generateScript(topId);
-        const ops = lowerStmts(ir.body, sprite);
+        const ops = lowerStmts(ir.body, sprite, ir.procedures, 0);
         const top = blocks.getBlock(topId);
         const broadcastName = (ir.hat === 'event_whenbroadcastreceived' && top && top.fields && top.fields.BROADCAST_OPTION) ?
             String(top.fields.BROADCAST_OPTION.value || '') : null;

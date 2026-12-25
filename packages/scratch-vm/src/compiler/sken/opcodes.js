@@ -54,7 +54,8 @@ const COMMANDS = {
     event_broadcastandwait: true,
     data_addtolist: true,
     data_replaceitemoflist: true,
-    data_deletealloflist: true
+    data_deletealloflist: true,
+    procedures_call: true
 };
 
 const REPORTERS = {

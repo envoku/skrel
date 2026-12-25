@@ -560,7 +560,7 @@ const ensureWasm = hat => {
 };
 
 const tickWasm = (kernel, store, hat, live, dtSec, runtime) => {
-    kernel.sync(store, hat, live);
+    kernel.sync(store, hat, live, runtime);
     kernel.tick(hat.id | 0, live, dtSec);
     kernel.syncOut(store, hat, live, runtime);
     backend = 'wasm';

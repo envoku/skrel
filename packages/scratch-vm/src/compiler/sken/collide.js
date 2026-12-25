@@ -138,6 +138,8 @@ const touching = (store, row, kind, otherStore, mouseOrRuntime) => {
 module.exports = {
     CELL,
     DEFAULT_DIAGONAL,
+    costumeDiagonal,
+    mouseXY,
     beginFrame,
     rebuildHash,
     radius,

@@ -88,7 +88,7 @@ const createProjectModule = entries => {
                     }
                 }
                 if (!any) continue;
-                kernel.sync(store, hat, n);
+                kernel.sync(store, hat, n, runtime);
                 kernel.tick(hat.id | 0, n, dtSec);
                 kernel.syncOut(store, hat, n, runtime);
                 ran++;
