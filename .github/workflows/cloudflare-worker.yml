@@ -29,9 +29,11 @@ jobs:
           npm run build -w @skrel/storage
           npm run build -w @skrel/blocks
           NODE_ENV=production npm run build:dev -w @skrel/gui
+          find packages/scratch-gui/build -name "*.map" -delete
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: '4'
           command: deploy
