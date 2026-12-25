@@ -7,6 +7,7 @@ const wasmgen = require('./wasmgen');
 let backend = 'js-scan';
 
 const getSkenBackend = () => backend;
+const setSkenBackend = b => { backend = b; };
 
 const YIELD = 1;
 const CONT = 0;
@@ -628,5 +629,6 @@ const tick = (store, hat, n, dtSec, runtime) => {
 
 module.exports = {
     tick,
-    getSkenBackend
+    getSkenBackend,
+    setSkenBackend
 };

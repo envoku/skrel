@@ -8,6 +8,7 @@
  * per-row host imports.
  */
 const wasmgen = require('./wasmgen');
+const {setSkenBackend} = require('./tick');
 
 const PAGE = 65536;
 const HEADER_BYTES = 256;
@@ -93,6 +94,7 @@ const createProjectModule = entries => {
                 ran++;
             }
             ensurePages(memory, totalBytes());
+            if (ran > 0) setSkenBackend('wasm');
             return ran;
         }
     };

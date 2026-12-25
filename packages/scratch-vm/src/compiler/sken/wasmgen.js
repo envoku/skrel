@@ -2,7 +2,7 @@
  * Hand-written WASM bytes for a hat's KernelOp[]. f64x2 pairs, scalar tail.
  * Loops, clone, random, mathop stay JS (canEmit returns false).
  */
-const {STAGE_X, STAGE_Y} = require('./ir');
+const {STAGE_X, STAGE_Y, TURBO_KERNEL_ITERS} = require('./ir');
 const {FLAG_PAUSE_IO} = require('./soa');
 
 const PAGE = 65536;
@@ -46,12 +46,19 @@ const L_V = 13;
 const L_M = 14;
 const L_A = 15;
 const L_B = 16;
+const L_ANY = 17;
+const L_ITER = 18;
+const L_S1 = 19;
+const L_S2 = 20;
 
 const WASM_STMT = {
     foreverStart: true,
     foreverEnd: true,
     wait: true,
     if: true,
+    repeat: true,
+    while: true,
+    repeatUntil: true,
     seq: true,
     changeX: true,
     changeY: true,
@@ -61,6 +68,7 @@ const WASM_STMT = {
     pointInDirection: true,
     turnRight: true,
     turnLeft: true,
+    moveSteps: true,
     setRotationStyle: true,
     show: true,
     hide: true,
@@ -97,7 +105,10 @@ const WASM_MATHOP = {
     abs: true,
     floor: true,
     ceiling: true,
-    sqrt: true
+    sqrt: true,
+    sin: true,
+    cos: true,
+    tan: true
 };
 const BIN_OPS = {
     '+': true,
@@ -752,11 +763,13 @@ const canEmitOp = op => {
     if (op.else && !canEmit(op.else)) return false;
     if (op.value && typeof op.value === 'object' && op.value.kind && !canEmitExpr(op.value)) return false;
     if (op.duration && !canEmitExpr(op.duration)) return false;
+    if (op.times && !canEmitExpr(op.times)) return false;
     if (op.condition && !canEmitExpr(op.condition)) return false;
     if (op.x && !canEmitExpr(op.x)) return false;
     if (op.y && !canEmitExpr(op.y)) return false;
     if (op.direction && !canEmitExpr(op.direction)) return false;
     if (op.degrees && !canEmitExpr(op.degrees)) return false;
+    if (op.steps && !canEmitExpr(op.steps)) return false;
     if (op.size && !canEmitExpr(op.size)) return false;
     if (op.delta && !canEmitExpr(op.delta)) return false;
     if (op.kind === 'switchCostume') {
@@ -793,11 +806,13 @@ const collectVarIds = ops => {
             if (op.varId) add(op.varId);
             walkE(op.value);
             walkE(op.duration);
+            walkE(op.times);
             walkE(op.condition);
             walkE(op.x);
             walkE(op.y);
             walkE(op.direction);
             walkE(op.degrees);
+            walkE(op.steps);
             walkE(op.size);
             walkE(op.delta);
             walkE(op.costume);
@@ -820,6 +835,9 @@ const countMasks = ops => {
                 n += 2;
                 walk(op.then);
                 walk(op.else);
+            } else if (op.kind === 'repeat' || op.kind === 'while' || op.kind === 'repeatUntil') {
+                n += 1;
+                walk(op.body);
             } else if (op.kind === 'seq') walk(op.body);
         }
     };
@@ -967,6 +985,27 @@ class Gen extends W {
             else this.f64nearest();
             return;
         case 'mathop':
+            if (node.operator === 'sin' || node.operator === 'cos' || node.operator === 'tan') {
+                this.expr(node.value, false);
+                if (node.operator === 'cos') {
+                    this.f64c(90);
+                    this.f64add();
+                    this.emitSinDeg();
+                } else if (node.operator === 'sin') {
+                    this.emitSinDeg();
+                } else {
+                    this.set(L_S2);
+                    this.get(L_S2);
+                    this.emitSinDeg();
+                    this.get(L_S2);
+                    this.f64c(90);
+                    this.f64add();
+                    this.emitSinDeg();
+                    this.f64div();
+                }
+                if (simd) this.splatF64();
+                return;
+            }
             this.expr(node.value, simd);
             switch (node.operator) {
             case 'abs': if (simd) this.f64x2abs(); else this.f64abs(); break;
@@ -1205,6 +1244,11 @@ class Gen extends W {
         case 'if':
             this.emitIf(op, maskSlot);
             return;
+        case 'repeat':
+        case 'while':
+        case 'repeatUntil':
+            this.emitLoop(op, maskSlot);
+            return;
         case 'changeX':
             return this.laneStore(m, true, H.X, (simd, ptr) => {
                 this.loadColMaybe(ptr, simd);
@@ -1330,6 +1374,52 @@ class Gen extends W {
                     if (simd) this.splatF64();
                 });
             }
+            return;
+        case 'moveSteps':
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.emitOk(L_I, m, true);
+            this.if0();
+            this.expr(op.steps, false);
+            this.set(L_S2);
+            // x += steps * sin(dir)
+            this.addrF64(H.X, L_I);
+            this.addrF64(H.X, L_I);
+            this.f64load();
+            this.get(L_S2);
+            this.loadCol(H.DIR);
+            this.emitSinDeg();
+            this.f64mul();
+            this.f64add();
+            this.clampX();
+            this.f64store();
+            // y += steps * cos(dir)
+            this.addrF64(H.Y, L_I);
+            this.addrF64(H.Y, L_I);
+            this.f64load();
+            this.get(L_S2);
+            this.loadCol(H.DIR);
+            this.f64c(90);
+            this.f64add();
+            this.emitSinDeg();
+            this.f64mul();
+            this.f64add();
+            this.clampY();
+            this.f64store();
+            this.end();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
             return;
         case 'setRotationStyle': {
             const rs = op.style === 'left-right' ? 1 : (op.style === "don't rotate" ? 2 : 0);
@@ -1619,6 +1709,188 @@ class Gen extends W {
         this.end();
     }
 
+    emitLoop (op, maskSlot) {
+        const bodySlot = this.nextMask++;
+        const bm = maskPtr(bodySlot);
+        const pm = maskPtr(maskSlot);
+        const isRepeat = op.kind === 'repeat';
+        const isUntil = op.kind === 'repeatUntil';
+
+        if (isRepeat) {
+            this.i32c(0);
+            this.set(L_I);
+            this.block();
+            this.loop();
+            this.get(L_I);
+            this.get(P_N);
+            this.i32ges();
+            this.brif(1);
+            this.addrI32(H.PCBOUND, L_I);
+            this.loadU8(pm, L_I);
+            this.ify(0x7f);
+            this.expr(op.times, false);
+            this.f64nearest();
+            this.f64c(0);
+            this.f64max();
+            this.i32truncF64s();
+            this.else0();
+            this.i32c(0);
+            this.end();
+            this.i32store();
+            this.get(L_I);
+            this.i32c(1);
+            this.i32add();
+            this.set(L_I);
+            this.br(0);
+            this.end();
+            this.end();
+        }
+
+        this.i32c(0);
+        this.set(L_ITER);
+        this.block();
+        this.loop();
+        this.get(L_ITER);
+        this.i32c(TURBO_KERNEL_ITERS);
+        this.i32ges();
+        this.brif(1);
+
+        // Build body mask and track L_ANY
+        this.i32c(0);
+        this.set(L_ANY);
+        this.i32c(0);
+        this.set(L_I);
+        this.block();
+        this.loop();
+        this.get(L_I);
+        this.get(P_N);
+        this.i32ges();
+        this.brif(1);
+        this.i32c(0);
+        this.set(L_TMP);
+        this.loadU8(pm, L_I);
+        this.if0();
+        if (isRepeat) {
+            this.addrI32(H.PCBOUND, L_I);
+            this.i32load();
+            this.i32c(0);
+            this.i32gts();
+            this.if0();
+            this.addrI32(H.PCBOUND, L_I);
+            this.addrI32(H.PCBOUND, L_I);
+            this.i32load();
+            this.i32c(1);
+            this.i32sub();
+            this.i32store();
+            this.i32c(1);
+            this.set(L_TMP);
+            this.i32c(1);
+            this.set(L_ANY);
+            this.end();
+        } else {
+            this.expr(op.condition, false);
+            this.truthyF();
+            if (isUntil) this.i32eqz();
+            this.if0();
+            this.i32c(1);
+            this.set(L_TMP);
+            this.i32c(1);
+            this.set(L_ANY);
+            this.end();
+        }
+        this.end();
+        this.storeU8(bm, L_I);
+        this.get(L_I);
+        this.i32c(1);
+        this.i32add();
+        this.set(L_I);
+        this.br(0);
+        this.end();
+        this.end();
+
+        this.get(L_ANY);
+        this.i32eqz();
+        this.brif(1);
+
+        this.emitOps(op.body || [], bodySlot);
+        this.get(L_ITER);
+        this.i32c(1);
+        this.i32add();
+        this.set(L_ITER);
+        this.br(0);
+        this.end();
+        this.end();
+    }
+
+    emitSinDeg () {
+        // Input: degrees (f64) on stack. Output: sin(deg) (f64).
+        // Wrap to [-180, 180] via d - 360 * nearest(d / 360)
+        this.tee(L_S1);
+        this.f64c(360);
+        this.f64div();
+        this.f64nearest();
+        this.f64c(360);
+        this.f64mul();
+        this.set(L_F);
+        this.get(L_S1);
+        this.get(L_F);
+        this.f64sub();
+        // Convert to radians x in [-pi, pi]
+        this.f64c(Math.PI / 180);
+        this.f64mul();
+        this.set(L_S1);
+        // Fold into [-pi/2, pi/2]
+        this.get(L_S1);
+        this.f64c(Math.PI / 2);
+        this.f64gt();
+        this.if0();
+        this.f64c(Math.PI);
+        this.get(L_S1);
+        this.f64sub();
+        this.set(L_S1);
+        this.else0();
+        this.get(L_S1);
+        this.f64c(-Math.PI / 2);
+        this.f64lt();
+        this.if0();
+        this.f64c(-Math.PI);
+        this.get(L_S1);
+        this.f64sub();
+        this.set(L_S1);
+        this.end();
+        this.end();
+        // Horner 7th-order Taylor: x * (1 - x^2 * (1/6 - x^2 * (1/120 - x^2 / 5040)))
+        this.get(L_S1);
+        this.get(L_S1);
+        this.f64mul();
+        this.set(L_F); // x^2
+        this.f64c(1 / 5040);
+        this.get(L_F);
+        this.f64c(1 / 362880);
+        this.f64mul();
+        this.f64sub(); // (1/5040 - x^2/362880)
+        this.get(L_F);
+        this.f64mul();
+        this.set(L_F2);
+        this.f64c(1 / 120);
+        this.get(L_F2);
+        this.f64sub(); // (1/120 - ...)
+        this.get(L_F);
+        this.f64mul(); // x^2 * (...)
+        this.set(L_F2);
+        this.f64c(1 / 6);
+        this.get(L_F2);
+        this.f64sub(); // (1/6 - ...)
+        this.get(L_F);
+        this.f64mul(); // x^2 * (...)
+        this.set(L_F2);
+        this.f64c(1);
+        this.get(L_F2);
+        this.f64sub(); // (1 - ...)
+        this.get(L_S1);
+        this.f64mul();
+    }
+
     emitIf (op, maskSlot) {
         const thenSlot = this.nextMask++;
         const elseSlot = this.nextMask++;
@@ -1742,13 +2014,17 @@ class Gen extends W {
 const compileBytes = (ops, varIds, nMasks) => {
     const g = new Gen(ops, varIds, nMasks);
     const locals = new W();
-    locals.leb(3);
+    locals.leb(5);
     locals.leb(8);
     locals.u8(0x7f);
     locals.leb(2);
     locals.u8(0x7c);
     locals.leb(4);
     locals.u8(0x7b);
+    locals.leb(2);
+    locals.u8(0x7f);
+    locals.leb(2);
+    locals.u8(0x7c);
     g.body();
     const func = new W();
     func.raw(locals.buf);

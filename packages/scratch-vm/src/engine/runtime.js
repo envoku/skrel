@@ -23,7 +23,8 @@ const fetchWithTimeout = require('../util/fetch-with-timeout');
 const {SkenStore} = require('../compiler/sken/soa');
 const {installFacade} = require('../compiler/sken/facade');
 const skenHats = require('../compiler/sken/hats');
-const {tick: skenTick, getSkenBackend} = require('../compiler/sken/tick');
+const {tick: skenTick, getSkenBackend, setSkenBackend} = require('../compiler/sken/tick');
+const {createProjectModule} = require('../compiler/sken/module');
 const skenCollide = require('../compiler/sken/collide');
 
 // Virtual I/O devices.
@@ -347,6 +348,8 @@ class Runtime extends EventEmitter {
 
         this._skenStores = new Map();
         this._skenBroadcastMailbox = [];
+        this._skenModule = null;
+        this._skenModuleSig = '';
         this._spawnQueue = [];
 
         /**
@@ -2806,17 +2809,39 @@ class Runtime extends EventEmitter {
         skenCollide.beginFrame();
         const stepMs = this.currentStepTime || Runtime.THREAD_STEP_INTERVAL;
         const dtSec = stepMs / 1000;
+        const entries = [];
+        const sigParts = [];
         this._skenStores.forEach(store => {
             const sprite = store.sprite;
             if (!sprite) return;
             const ir = sprite.getSkenIR();
             if (!ir) return;
-            const n = store.liveCount;
             const hats = ir.hats;
-            for (let i = 0; i < hats.length; i++) {
-                if (hats[i].kernel) skenTick(store, hats[i], n, dtSec, this);
-            }
+            entries.push({store, hats});
+            sigParts.push((sprite.name || '') + ':' + hats.length + ':' + hats.map(h => h.kernel ? h.topId : '').join(','));
         });
+        const sig = sigParts.join('|');
+        if (sig !== this._skenModuleSig) {
+            this._skenModuleSig = sig;
+            this._skenModule = createProjectModule(entries);
+        }
+        const ranSet = new Set();
+        if (this._skenModule) {
+            const ran = this._skenModule.tick(dtSec, this);
+            if (ran > 0 && typeof setSkenBackend === 'function') setSkenBackend('wasm');
+            for (let i = 0; i < this._skenModule.entries.length; i++) {
+                ranSet.add(this._skenModule.entries[i].hat);
+            }
+        }
+        for (let e = 0; e < entries.length; e++) {
+            const {store, hats} = entries[e];
+            const n = store.liveCount;
+            for (let i = 0; i < hats.length; i++) {
+                if (hats[i].kernel && !ranSet.has(hats[i])) {
+                    skenTick(store, hats[i], n, dtSec, this);
+                }
+            }
+        }
         if (this._skenBroadcastMailbox.length) {
             const mail = this._skenBroadcastMailbox;
             this._skenBroadcastMailbox = [];
