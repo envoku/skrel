@@ -37,8 +37,20 @@ const H = {
     RADIUS_FACTOR: 124, // ptr to f64 scalar (0.5 * diag / 100)
     MOUSE_X: 128,       // ptr to f64 scalar
     MOUSE_Y: 132,       // ptr to f64 scalar
-    MASK: 136
+    HASH_HEAD: 136,     // ptr to Int32Array[1024]
+    HASH_NEXT: 140,     // ptr to Int32Array[otherCount]
+    OTHER_X: 144,       // ptr to Float64Array[otherCount]
+    OTHER_Y: 148,       // ptr to Float64Array[otherCount]
+    OTHER_R: 152,       // ptr to Float64Array[otherCount]
+    OTHER_COUNT: 156,   // i32 scalar
+    OTHER_MAXR: 160,    // ptr to f64 scalar
+    OTHER_IS_SELF: 164, // i32 scalar (1 if querying self)
+    MASK: 168
 };
+const HASH_SLOTS = 1024;
+const HASH_MASK = 1023;
+const CELL = 64;
+const hashCell = (cx, cy) => (((Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663)) >>> 0) & HASH_MASK);
 
 const P_N = 1;
 const P_DT = 2;
@@ -60,6 +72,10 @@ const L_ANY = 17;
 const L_ITER = 18;
 const L_S1 = 19;
 const L_S2 = 20;
+const L_CX = 21;
+const L_CY = 22;
+const L_DX = 23;
+const L_DY = 24;
 
 const WASM_STMT = {
     foreverStart: true,
@@ -761,7 +777,6 @@ const canEmitExpr = node => {
     if (node.kind === 'touching') {
         const obj = node.object;
         if (!obj || obj.kind !== 'const') return false;
-        if (obj.value !== '_edge_' && obj.value !== '_mouse_') return false;
     }
     if (node.left && !canEmitExpr(node.left)) return false;
     if (node.right && !canEmitExpr(node.right)) return false;
@@ -879,6 +894,10 @@ const computeLayout = (cap, nVars, nMasks) => {
     const radiusFactor = o; o += 8;
     const mouseX = o; o += 8;
     const mouseY = o; o += 8;
+    const otherMaxR = o; o += 8;
+    const otherX = o; o += cap * 8;
+    const otherY = o; o += cap * 8;
+    const otherR = o; o += cap * 8;
     const dir = o; o += cap * 8;
     const size = o; o += cap * 8;
     const effects = [];
@@ -897,6 +916,8 @@ const computeLayout = (cap, nVars, nMasks) => {
     const pcBound = o; o += cap * 4;
     const rng = o; o += cap * 4;
     const spawnRing = o; o += cap * 4;
+    const hashHead = o; o += HASH_SLOTS * 4;
+    const hashNext = o; o += cap * 4;
     const glideActive = o; o += cap;
     const vis = o; o += cap;
     const rot = o; o += cap;
@@ -907,7 +928,7 @@ const computeLayout = (cap, nVars, nMasks) => {
         masks.push(o);
         o += cap;
     }
-    return {byteSize: o, x, y, wait, glideDur, glideSX, glideSY, glideTX, glideTY, radiusFactor, mouseX, mouseY, dir, size, effects, vars, flags, costume, pcBound, rng, spawnRing, glideActive, vis, rot, alive, hat, masks};
+    return {byteSize: o, x, y, wait, glideDur, glideSX, glideSY, glideTX, glideTY, radiusFactor, mouseX, mouseY, otherMaxR, otherX, otherY, otherR, dir, size, effects, vars, flags, costume, pcBound, rng, spawnRing, hashHead, hashNext, glideActive, vis, rot, alive, hat, masks};
 };
 
 class Gen extends W {
@@ -1069,6 +1090,138 @@ class Gen extends W {
                     this.f64c(STAGE_Y);
                     this.f64gt();
                     this.u8(0x72); // i32.or
+                } else if (kind !== '_mouse_') {
+                    this.i32c(0);
+                    this.set(L_TMP);
+                    this.get(L_S1);
+                    this.i32c(H.OTHER_MAXR);
+                    this.i32load();
+                    this.f64load();
+                    this.f64add();
+                    this.f64c(CELL);
+                    this.f64div();
+                    this.f64ceil();
+                    this.f64c(1);
+                    this.f64max();
+                    this.i32truncF64s();
+                    this.set(L_ITER);
+                    this.loadCol(H.X);
+                    this.f64c(CELL);
+                    this.f64div();
+                    this.f64floor();
+                    this.i32truncF64s();
+                    this.set(L_CX);
+                    this.loadCol(H.Y);
+                    this.f64c(CELL);
+                    this.f64div();
+                    this.f64floor();
+                    this.i32truncF64s();
+                    this.set(L_CY);
+                    this.i32c(0);
+                    this.get(L_ITER);
+                    this.i32sub();
+                    this.set(L_DY);
+                    this.block();
+                    this.loop();
+                    this.get(L_DY);
+                    this.get(L_ITER);
+                    this.i32gts();
+                    this.brif(1);
+                    this.get(L_TMP);
+                    this.brif(1);
+                    this.i32c(0);
+                    this.get(L_ITER);
+                    this.i32sub();
+                    this.set(L_DX);
+                    this.block();
+                    this.loop();
+                    this.get(L_DX);
+                    this.get(L_ITER);
+                    this.i32gts();
+                    this.brif(1);
+                    this.get(L_TMP);
+                    this.brif(1);
+                    this.get(L_CX);
+                    this.get(L_DX);
+                    this.i32add();
+                    this.i32c(73856093);
+                    this.i32mul();
+                    this.get(L_CY);
+                    this.get(L_DY);
+                    this.i32add();
+                    this.i32c(19349663);
+                    this.i32mul();
+                    this.u8(0x73);
+                    this.i32c(HASH_MASK);
+                    this.i32and();
+                    this.set(L_ADDR);
+                    this.addrI32(H.HASH_HEAD, L_ADDR);
+                    this.i32load();
+                    this.set(L_ANY);
+                    this.block();
+                    this.loop();
+                    this.get(L_ANY);
+                    this.i32c(0);
+                    this.i32lts();
+                    this.brif(1);
+                    this.i32c(H.OTHER_IS_SELF);
+                    this.i32load();
+                    this.get(L_ANY);
+                    this.get(L_I);
+                    this.u8(0x46);
+                    this.i32and();
+                    this.i32eqz();
+                    this.if0();
+                    this.loadCol(H.X);
+                    this.addrF64(H.OTHER_X, L_ANY);
+                    this.f64load();
+                    this.f64sub();
+                    this.tee(L_S2);
+                    this.get(L_S2);
+                    this.f64mul();
+                    this.loadCol(H.Y);
+                    this.addrF64(H.OTHER_Y, L_ANY);
+                    this.f64load();
+                    this.f64sub();
+                    this.tee(L_S2);
+                    this.get(L_S2);
+                    this.f64mul();
+                    this.f64add();
+                    this.get(L_S1);
+                    this.addrF64(H.OTHER_R, L_ANY);
+                    this.f64load();
+                    this.f64add();
+                    this.tee(L_S2);
+                    this.get(L_S2);
+                    this.f64mul();
+                    this.f64le();
+                    this.if0();
+                    this.i32c(1);
+                    this.set(L_TMP);
+                    this.br(3);
+                    this.end();
+                    this.end();
+                    this.addrI32(H.HASH_NEXT, L_ANY);
+                    this.i32load();
+                    this.set(L_ANY);
+                    this.br(0);
+                    this.end();
+                    this.end();
+                    this.get(L_DX);
+                    this.i32c(1);
+                    this.i32add();
+                    this.set(L_DX);
+                    this.br(0);
+                    this.end();
+                    this.end();
+                    this.get(L_DY);
+                    this.i32c(1);
+                    this.i32add();
+                    this.set(L_DY);
+                    this.br(0);
+                    this.end();
+                    this.end();
+                    this.get(L_TMP);
                 } else {
                     // _mouse_: dx*dx + dy*dy <= r*r
                     this.loadCol(H.X);
@@ -2333,7 +2486,7 @@ class Gen extends W {
 const compileBytes = (ops, varIds, nMasks) => {
     const g = new Gen(ops, varIds, nMasks);
     const locals = new W();
-    locals.leb(5);
+    locals.leb(6);
     locals.leb(8);
     locals.u8(0x7f);
     locals.leb(2);
@@ -2344,6 +2497,8 @@ const compileBytes = (ops, varIds, nMasks) => {
     locals.u8(0x7f);
     locals.leb(2);
     locals.u8(0x7c);
+    locals.leb(4);
+    locals.u8(0x7f);
     g.body();
     const func = new W();
     func.raw(locals.buf);
@@ -2418,6 +2573,85 @@ const copyU32 = (dst, dstOff, src, n) => {
     new Uint32Array(dst, dstOff, n).set(src.subarray(0, n));
 };
 
+const findTouchingTarget = ops => {
+    let found = null;
+    const walkE = node => {
+        if (!node || found) return;
+        if (node.kind === 'touching' && node.object && node.object.kind === 'const') {
+            const v = node.object.value;
+            if (v && v !== '_edge_' && v !== '_mouse_') found = String(v);
+        }
+        if (node.left) walkE(node.left);
+        if (node.right) walkE(node.right);
+        if (node.value && typeof node.value === 'object' && node.value.kind) walkE(node.value);
+    };
+    const walk = list => {
+        if (!list || found) return;
+        for (let i = 0; i < list.length; i++) {
+            const op = list[i];
+            walkE(op.condition);
+            walkE(op.value);
+            walk(op.body);
+            walk(op.then);
+            walk(op.else);
+        }
+    };
+    walk(ops);
+    return found;
+};
+
+const syncCircleHash = (buf, i32, descIdx, layout, shift, selfStore, targetName, runtime) => {
+    i32[descIdx + (H.HASH_HEAD >> 2)] = layout.hashHead + shift;
+    i32[descIdx + (H.HASH_NEXT >> 2)] = layout.hashNext + shift;
+    i32[descIdx + (H.OTHER_X >> 2)] = layout.otherX + shift;
+    i32[descIdx + (H.OTHER_Y >> 2)] = layout.otherY + shift;
+    i32[descIdx + (H.OTHER_R >> 2)] = layout.otherR + shift;
+    i32[descIdx + (H.OTHER_MAXR >> 2)] = layout.otherMaxR + shift;
+    const head = new Int32Array(buf, layout.hashHead + shift, HASH_SLOTS);
+    head.fill(-1);
+    if (!targetName) {
+        i32[descIdx + (H.OTHER_COUNT >> 2)] = 0;
+        i32[descIdx + (H.OTHER_IS_SELF >> 2)] = 0;
+        new Float64Array(buf, layout.otherMaxR + shift, 1)[0] = 0;
+        return;
+    }
+    const other = collide.resolveStore(runtime, targetName, selfStore);
+    if (!other) {
+        i32[descIdx + (H.OTHER_COUNT >> 2)] = 0;
+        i32[descIdx + (H.OTHER_IS_SELF >> 2)] = 0;
+        new Float64Array(buf, layout.otherMaxR + shift, 1)[0] = 0;
+        return;
+    }
+    const maxN = Math.min(other.liveCount, selfStore.capacity);
+    const ox = new Float64Array(buf, layout.otherX + shift, maxN);
+    const oy = new Float64Array(buf, layout.otherY + shift, maxN);
+    const or = new Float64Array(buf, layout.otherR + shift, maxN);
+    const next = new Int32Array(buf, layout.hashNext + shift, maxN);
+    const diag = collide.costumeDiagonal(other, 0) || collide.DEFAULT_DIAGONAL;
+    const rf = 0.5 * diag / 100;
+    let maxR = 0;
+    for (let j = 0; j < maxN; j++) {
+        if (!other.alive[j] || !other.visible[j]) {
+            or[j] = -1;
+            next[j] = -1;
+            continue;
+        }
+        const x = other.x[j];
+        const y = other.y[j];
+        const r = other.size[j] * rf;
+        ox[j] = x;
+        oy[j] = y;
+        or[j] = r;
+        if (r > maxR) maxR = r;
+        const slot = hashCell(Math.floor(x / CELL), Math.floor(y / CELL));
+        next[j] = head[slot];
+        head[slot] = j;
+    }
+    i32[descIdx + (H.OTHER_COUNT >> 2)] = maxN;
+    i32[descIdx + (H.OTHER_IS_SELF >> 2)] = other === selfStore ? 1 : 0;
+    new Float64Array(buf, layout.otherMaxR + shift, 1)[0] = maxR;
+};
+
 const createKernel = ops => {
     const varIds = collectVarIds(ops);
     const nMasks = countMasks(ops);
@@ -2470,6 +2704,7 @@ const createKernel = ops => {
             const mxy = collide.mouseXY(runtime);
             new Float64Array(buf, layout.mouseX, 1)[0] = mxy.x;
             new Float64Array(buf, layout.mouseY, 1)[0] = mxy.y;
+            syncCircleHash(buf, i32, 0, layout, 0, store, findTouchingTarget(ops), runtime);
             i32[H.COSTUME_COUNT >> 2] = costumes && costumes.length ? costumes.length : 1;
             i32[H.SPAWN_COUNT >> 2] = 0;
             i32[H.SPAWN_RING >> 2] = layout.spawnRing;
@@ -2563,5 +2798,7 @@ module.exports = {
     ensurePages,
     copyF64,
     copyU8,
-    copyU32
+    copyU32,
+    syncCircleHash,
+    findTouchingTarget
 };

@@ -12,7 +12,7 @@ const wasmgen = require('./wasmgen');
 const {setSkenBackend} = require('./tick');
 const collide = require('./collide');
 
-const {W, Gen, H, DATA, computeLayout, collectVarIds, countMasks, ensurePages, copyF64, copyU8, copyU32} = wasmgen;
+const {W, Gen, H, DATA, computeLayout, collectVarIds, countMasks, ensurePages, copyF64, copyU8, copyU32, syncCircleHash, findTouchingTarget} = wasmgen;
 const DESC_STRIDE = DATA + 16; // DATA header bytes + [hatId(i32), liveCount(i32), active(i32), pad(i32)]
 
 const compileFusedModule = compiled => {
@@ -67,12 +67,13 @@ const compileFusedModule = compiled => {
             const c = compiled[i];
             const g = new Gen(c.hat.ops, c.varIds, c.nMasks);
             const locals = new W();
-            locals.leb(5);
+            locals.leb(6);
             locals.leb(8); locals.u8(0x7f);
             locals.leb(2); locals.u8(0x7c);
             locals.leb(4); locals.u8(0x7b);
             locals.leb(2); locals.u8(0x7f);
             locals.leb(2); locals.u8(0x7c);
+            locals.leb(4); locals.u8(0x7f);
             g.body();
             const func = new W();
             func.raw(locals.buf);
@@ -259,6 +260,7 @@ const createProjectModule = entries => {
                 new Float64Array(buf, L.radiusFactor + sh, 1)[0] = 0.5 * diag / 100;
                 new Float64Array(buf, L.mouseX + sh, 1)[0] = mxy.x;
                 new Float64Array(buf, L.mouseY + sh, 1)[0] = mxy.y;
+                syncCircleHash(buf, i32, descIdx, L, sh, store, findTouchingTarget(hat.ops), runtime);
 
                 copyF64(buf, L.x + sh, store.x, n);
                 copyF64(buf, L.y + sh, store.y, n);
