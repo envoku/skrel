@@ -2552,5 +2552,16 @@ module.exports = {
     simdSupported,
     canEmit,
     createKernel,
-    compileBytes
+    compileBytes,
+    Gen,
+    W,
+    H,
+    DATA,
+    computeLayout,
+    collectVarIds,
+    countMasks,
+    ensurePages,
+    copyF64,
+    copyU8,
+    copyU32
 };
