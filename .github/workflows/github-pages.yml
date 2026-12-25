@@ -29,7 +29,7 @@ jobs:
           npm run build -w @skrel/task-herder
           npm run build -w @skrel/storage
           npm run build -w @skrel/blocks
-          npm run build:dev -w @skrel/gui
+          NODE_ENV=production npm run build:dev -w @skrel/gui
       - name: Publish GUI to GitHub Pages
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
         with:

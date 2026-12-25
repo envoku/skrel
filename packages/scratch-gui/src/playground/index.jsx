@@ -17,6 +17,15 @@ const appTarget = document.createElement('div');
 appTarget.className = styles.app;
 document.body.appendChild(appTarget);
 
+const removeBootLoader = () => {
+    const el = document.getElementById('skrel-boot-loader');
+    if (!el) return;
+    el.classList.add('skrel-boot-hide');
+    window.setTimeout(() => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+    }, 260);
+};
+
 if (supportedBrowser()) {
     // require needed here to avoid importing unsupported browser-crashing code
     // at the top level
@@ -30,3 +39,4 @@ if (supportedBrowser()) {
     // eslint-disable-next-line react/jsx-no-bind
     root.render(<WrappedBrowserModalComponent onBack={handleBack} />);
 }
+window.requestAnimationFrame(removeBootLoader);
