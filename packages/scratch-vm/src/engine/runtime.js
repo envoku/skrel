@@ -350,6 +350,8 @@ class Runtime extends EventEmitter {
         this._skenBroadcastMailbox = [];
         this._skenModule = null;
         this._skenModuleSig = '';
+        this._skenKernelNs = 0;
+        this._skenUploadNs = 0;
         this._spawnQueue = [];
 
         /**
@@ -2689,14 +2691,22 @@ class Runtime extends EventEmitter {
      */
     getSkenStats () {
         let liveCount = 0;
+        let pauseIo = 0;
         this._skenStores.forEach(store => {
-            liveCount += store.liveCount;
+            const n = store.liveCount;
+            liveCount += n;
+            const flags = store.flags;
+            if (flags) {
+                for (let i = 0; i < n; i++) {
+                    if (flags[i] & 1) pauseIo++;
+                }
+            }
         });
         return {
             liveCount,
-            kernelNs: 0,
-            uploadNs: 0,
-            pauseIo: 0,
+            kernelNs: this._skenKernelNs || 0,
+            uploadNs: this._skenUploadNs || 0,
+            pauseIo,
             backend: getSkenBackend()
         };
     }
@@ -2788,6 +2798,7 @@ class Runtime extends EventEmitter {
     _uploadSkenDrawables () {
         const renderer = this.renderer;
         if (!renderer) return;
+        const _t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
         this._skenStores.forEach(store => {
             if (store.isStage) return;
             this._ensureSkenDrawables(store);
@@ -2803,9 +2814,12 @@ class Runtime extends EventEmitter {
                 rotationStyle: store.rotationStyle
             });
         });
+        const _t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        this._skenUploadNs = Math.round((_t1 - _t0) * 1e6);
     }
 
     _tickSken () {
+        const _k0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
         skenCollide.beginFrame();
         const stepMs = this.currentStepTime || Runtime.THREAD_STEP_INTERVAL;
         const dtSec = stepMs / 1000;
@@ -2854,6 +2868,8 @@ class Runtime extends EventEmitter {
                 });
             }
         }
+        const _k1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+        this._skenKernelNs = Math.round((_k1 - _k0) * 1e6);
     }
 
     _compactSkenStores () {
