@@ -1,8 +1,8 @@
 ## @skrel/vm
 
-Library for representing, running, and maintaining programs written with the skrel block editor. Compatible with Scratch 3 (`.sb3`) projects. Not affiliated with the Scratch Foundation.
+Runtime for the [skrel](https://github.com/envoku/skrel) block editor. Loads Scratch 3 (`.sb3`) projects.
 
-The product VM is sken v1.1 (SoA + single fused WASM SIMD module, spatial-hash circle collision, stage 1-row table, WGSL emitter/runner, `PAUSE_IO` stepper, live stats). See [docs/sken.md](docs/sken.md). The leftover JS compiler is in [docs/compiler.md](docs/compiler.md); the per-block interpreter remains for unsupported opcodes.
+The VM is sken. Spec: [docs/sken.md](docs/sken.md). Residue JS compiler: [docs/compiler.md](docs/compiler.md). Repo docs: [docs](../../docs/README.md).
 
 ## Installation
 This requires you to have Git and Node.js installed.

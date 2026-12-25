@@ -1,15 +1,9 @@
 ### Resolves
 
-_What Github issue does this resolve (please include link)?_
+Issue link, if any.
 
-### Proposed Changes
+### Changes
 
-_Describe what this Pull Request does_
+### Tests
 
-### Reason for Changes
-
-_Explain why these changes should be made_
-
-### Test Coverage
-
-_Please show how you have added tests to cover your changes_
+Which tests cover this, or why none.
